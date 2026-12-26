@@ -17,3 +17,7 @@ Android 10 及以上的本地 VPS 管理工具。Kotlin、Compose Material 3，A
 ### P1
 
 进入已连接的标签后可切换到文件或监控。点文件名编辑 UTF-8 文本，用行末菜单上传、下载或操作项目。编辑默认先做备份，远程替换可能更改所有权和 ACL。监控曲线由 SSH 通道读取 /proc 和系统命令生成。设置页可保存快捷命令，终端工具菜单中确认后发送。
+
+### P2
+
+监控页可切换资源、systemd 与 Docker。启停操作和容器终端需要确认。仅使用当前 SSH 身份，不尝试 sudo。Docker 优先使用当前用户的本机 Unix 套接字，其次使用 /var/run/docker.sock，容器 shell 需要 /bin/sh。

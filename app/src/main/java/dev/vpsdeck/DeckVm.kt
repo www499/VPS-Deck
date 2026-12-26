@@ -257,12 +257,33 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
         tab.start()
         track(tab)
     }
+    fun openContainer(server:Server,link:Link,container:ContainerInfo) {
+        if (!link.connected || catalog==null) { notice("SSH 已断开");return }
+        if(tabs.size>=8){notice("请先关闭一个终端");return}
+        val tab=Terminal(deck.gate,server,null,parent=link,caption="容器 · "+container.name) { owner,w,h->
+            owner.containerShell(container.id,w,h)
+        }
+        tabs.add(tab)
+        tabId=tab.id
+        page=Page.TERMINAL
+        tab.start()
+    }
+
     fun reconnect(tab: Terminal) {
+        if(tab.parent!=null) {
+            closeTab(tab)
+            page=Page.MONITOR
+            notice("请在 Docker 列表重新选择容器")
+            return
+        }
         val s = catalog?.servers?.firstOrNull { it.id == tab.serverId } ?: return
         closeTab(tab)
         connect(s)
     }
     fun closeTab(tab: Terminal) {
+        if(tab.parent==null) tab.connection.value?.let { link ->
+            tabs.filter { it.parent===link }.forEach { closeTab(it) }
+        }
         tab.close()
         tabs.remove(tab)
         if (tabs.none { it.serverId==tab.serverId }) {

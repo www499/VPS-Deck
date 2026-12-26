@@ -112,9 +112,18 @@ fun main(args: Array<String>) {
         waitFor { tab.connection.value!=null && another.connection.value!=null }
         check(gate.count()==2)
         val before = tab.connection.value!!
+        val child=Terminal(gate,password,null,parent=before,caption="test"){ owner,w,h->owner.shell(cols=w,rows=h) }
+        child.start()
+        waitFor { child.connection.value===before }
+        check(gate.count()==2)
+        check(child.send("printf 'shared%s\\n' link\r"))
+        waitFor { "sharedlink" in String(child.transcript.read(0).bytes) }
+        child.close()
+        check(before.connected && gate.count()==2)
+        println("PASS secondary PTY channel reuses SSH without disconnecting parent")
         check(tab.send("printf 'one%s\\n' ABC\r"))
         check(another.send("printf 'two%s\\n' DEF\r"))
-        fun history(tab: Terminal) = String(tab.transcript.read(0).bytes)
+        fun history(tab: Terminal) = String(tab.transcript.read(maxOf(0L,tab.transcript.offset.value-8192)).bytes)
         waitFor { "oneABC" in history(tab) && "twoDEF" in history(another) }
         check("twoDEF" !in history(tab) && "oneABC" !in history(another))
         println("PASS two simultaneous isolated terminals")
@@ -143,6 +152,7 @@ fun main(args: Array<String>) {
             count++
             maxFds = maxOf(maxFds,File("/proc/self/fd").list()!!.size)
             maxRss = maxOf(maxRss,File("/proc/self/status").readLines().first { it.startsWith("VmRSS:") }.filter(Char::isDigit).toInt())
+            if (count % 60 == 0) println("JVM sample: $count echoes, peak RSS $maxRss KiB, max $maxFds FDs")
             if (count % 15 == 0) Thread.sleep(16500) else Thread.sleep(750)
         }
         check(tab.connection.value != null && gate.count()==1)

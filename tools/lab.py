@@ -7,6 +7,7 @@ from pathlib import Path
 import os
 import re
 import selectors
+import shutil
 import socket
 import socketserver
 import struct
@@ -187,7 +188,13 @@ def run(base,tag,duration):
     finish=threading.Event()
     threading.Thread(target=watch,args=(base,tag,finish),daemon=True).start()
     try:
-        cp=Path('core/build/lab.classpath').read_text()
+        entries=Path('core/build/lab.classpath').read_text().split(os.pathsep)
+        for idx,entry in enumerate(entries):
+            if Path(entry).is_dir():
+                frozen=base/f'classes-{idx}'
+                shutil.copytree(entry,frozen)
+                entries[idx]=str(frozen)
+        cp=os.pathsep.join(entries)
         trace=Path('core/build/lab.connect')
         command=['strace','-f','-qq','-e','trace=connect','-o',str(trace),'java','-Xmx256m','-cp',cp,
                  'dev.vpsdeck.core.LabKt', str(base), str(duration)]

@@ -69,7 +69,18 @@ private fun uptime(sec:Long) = if(sec<0)"—" else "${sec/86400}天 ${sec/3600%2
 }
 
 @Composable fun MonitorScreen(vm:DeckVm) {
-    ConnectedPane(vm,"监控",actions={Action(Glyph.Refresh,"立即采样"){vm.refresh()}}) { _,_,s ->
+    var section by remember {mutableIntStateOf(0)}
+    var revision by remember {mutableIntStateOf(0)}
+    ConnectedPane(vm,"监控",actions={Action(Glyph.Refresh,"刷新"){if(section==0)vm.refresh() else revision++}}) { _,link,s ->
+        Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            listOf("资源","systemd","Docker").forEachIndexed { index,name->
+                Pick(name,index==section){section=index}
+            }
+        }
+        if(section!=0){
+            key(section) { ManagementList(vm,link,s,section==2,revision) }
+            return@ConnectedPane
+        }
         val history=vm.metrics[s.id].orEmpty()
         val m=history.lastOrNull()
         LaunchedEffect(s.id){ vm.refresh() }

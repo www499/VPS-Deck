@@ -54,7 +54,7 @@ import dev.vpsdeck.terminal.TerminalView
                         .clickable{vm.tabId=tab.id}.padding(start=12.dp,end=if(current)0.dp else 12.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                         Mark(Glyph.Terminal,color,16)
-                        Text((idx+1).toString()+" · "+(server?.name?:""),maxLines=1,overflow=TextOverflow.Ellipsis,
+                        Text((idx+1).toString()+" · "+(tab.caption ?: server?.name?:""),maxLines=1,overflow=TextOverflow.Ellipsis,
                             modifier=Modifier.widthIn(max=138.dp),fontSize=13.sp,color=if(current)Ink else Muted)
                         if(current) Action(Glyph.Close,"关闭终端"){close=tab}
                     }
@@ -75,7 +75,7 @@ import dev.vpsdeck.terminal.TerminalView
         val s=catalog.servers.firstOrNull{it.id==selected.serverId}
         if(s!=null) key(selected.id) { SessionPane(vm,selected,s,keyboardOpen) }
     }
-    close?.let { tab -> Verify("关闭终端？","将关闭此标签的 SSH 连接和相关通道。","断开",true,{close=null}) {
+    close?.let { tab -> Verify("关闭终端？","主会话关闭时，依赖该连接的容器终端与文件通道也会关闭。","断开",true,{close=null}) {
         vm.closeTab(tab);close=null
     } }
 }
@@ -151,7 +151,7 @@ import dev.vpsdeck.terminal.TerminalView
     if(!focused && ready) {
         Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
             Hint(state.note,Amber,Modifier.weight(1f))
-            TextButton(onClick={vm.reconnect(tab)}){Text("重连")}
+            TextButton(onClick={vm.reconnect(tab)}){Text(if(tab.parent==null)"重连" else "返回管理")}
         }
     }
     if(focused) {

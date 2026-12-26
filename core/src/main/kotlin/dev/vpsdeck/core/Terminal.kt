@@ -51,6 +51,8 @@ class Terminal(
     private val route: Route?,
     private val timeoutMs: Int = 12000,
     private val retryMs: Long = 1500,
+    val parent: Link? = null,
+    val caption: String? = null,
     private val openPty: (Link, Int, Int) -> Pty = { link, w, h -> link.shell(server.directory, server.tmux, w, h) }
 ) : Closeable {
     val serverId = server.id
@@ -65,6 +67,7 @@ class Terminal(
     private val closed = AtomicBoolean()
     private val started = AtomicBoolean()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var activePty: Pty? = null
     @Volatile private var pending: ProxyGate.Attempt? = null
     @Volatile private var dimensions = 80 to 24
     private sealed interface Event {
@@ -93,16 +96,23 @@ class Terminal(
             var link: Link? = null
             var pty: Pty? = null
             try {
-                val ticket = gate.begin()
-                pending = ticket
-                if (closed.get()) { ticket.close(); return }
-                link = Ssh.connect(ticket, server, route, timeoutMs) {
-                    if (!closed.get() && it.phase != Phase.ONLINE) state.value = it
+                if(parent==null) {
+                    val ticket = gate.begin()
+                    pending = ticket
+                    if (closed.get()) { ticket.close(); return }
+                    link = Ssh.connect(ticket, server, route, timeoutMs) {
+                        if (!closed.get() && it.phase != Phase.ONLINE) state.value = it
+                    }
+                } else {
+                    link = parent
+                    state.value=ConnectionState(Phase.TUNNEL,"正在打开容器终端")
                 }
-                ticket.check()
+                link.verify()
                 val (w,h) = dimensions
                 pty = openPty(link, w, h)
-                ticket.check()
+                activePty = pty
+                if (closed.get()) return
+                link.verify()
                 if (previous) transcript.append("\u001bc".toByteArray())
                 previous = true
                 failures = 0
@@ -119,7 +129,9 @@ class Terminal(
                                 is Event.Size -> pty.resize(event.w, event.h)
                             }
                         }
-                    } catch (_: Exception) { ticket.close() }
+                    } catch (_: Exception) {
+                        if(parent == null) link.attempt.close() else pty.close()
+                    }
                 }
                 val buf = ByteArray(16384)
                 try {
@@ -155,11 +167,12 @@ class Terminal(
                 live.value = null
                 pending?.close()
                 pty?.close()
-                link?.close()
+                activePty = null
+                if(parent==null) link?.close()
                 pending = null
                 if (closed.get()) transcript.erase()
             }
-            if (closed.get() || !retry || !server.reconnect || !previous || ++failures > 6) break
+            if (parent != null || closed.get() || !retry || !server.reconnect || !previous || ++failures > 6) break
             val wait = minOf(30000L, retryMs * (1 shl (failures - 1)))
             state.value = ConnectionState(Phase.RETRY, state.value.note + " · 第 $failures 次重试")
             delay(wait)
@@ -169,6 +182,9 @@ class Terminal(
         closed.set(true)
         queue?.cancel()
         pending?.close()
+        if (parent!=null) activePty?.let { channel ->
+            java.util.concurrent.ForkJoinPool.commonPool().execute { channel.close() }
+        }
         live.value = null
         scope.cancel()
         transcript.erase()
