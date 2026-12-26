@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+.idea/
+**/build/
+*.iml
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+local.properties
+.env
+.externalNativeBuild/
+.cxx/
+__pycache__/

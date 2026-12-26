@@ -1,0 +1,48 @@
+package dev.vpsdeck.core
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PolicyTest {
+    @Test fun nameIsNotResolved() {
+        assertEquals("deck.invalid",Address.target("deck.invalid").ascii)
+        assertEquals("xn--fsqu00a.test",Address.target("例子.test").ascii)
+        assertNull(Address.target("node.example").literal)
+    }
+    @Test fun literals() {
+        assertEquals(4,Address.literal("192.0.2.4")!!.size)
+        assertEquals(16,Address.literal("2001:db8::a")!!.size)
+        assertEquals("[::1]",Address.target("::1").authority)
+        listOf("1.2.3.256","01.0.0.1","1:2","a::2::3","::1%eth0","example.test").forEach { assertNull(Address.literal(it)) }
+    }
+    @Test fun rejectInjection() {
+        listOf("x\r\nHost: a","x@proxy","a/b","host:22","localhost\t","a..com","2001:db8:::1").forEach {
+            assertThrows(IllegalArgumentException::class.java) { Address.target(it) }
+        }
+    }
+    @Test fun closedDefaults() {
+        listOf(Route(mode=Mode.VPN),Route(address="proxy.test"),Route(port=0),Route(port=65536),
+            Route(user="only-user"),Route(password="only-pass"),Route(address="0.0.0.0"),
+            Route(mode=Mode.CONNECT,user="a:b",password="test")
+        ).forEach { assertThrows(IllegalArgumentException::class.java) { it.validate() } }
+    }
+    @Test fun shellQuoting() {
+        assertEquals("'a'\"'\"'b'",shellQuote("a'b"))
+        assertThrows(IllegalArgumentException::class.java) { shellQuote("\u0000") }
+    }
+    @Test fun redaction() {
+        assertFalse(Server(secret="token",passphrase="token").toString().contains("token"))
+        assertFalse(Route(password="token").toString().contains("token"))
+    }
+    @Test fun boundedReplay() {
+        val log=Transcript(5)
+        log.append("abcdefgh".toByteArray())
+        assertEquals("defgh",String(log.read(0).bytes))
+        log.append("ij".toByteArray())
+        assertEquals("fghij",String(log.read(0).bytes))
+        assertTrue(log.read(2).gap)
+        assertEquals("ij",String(log.read(8).bytes))
+        log.erase()
+        assertTrue(log.read(0).bytes.isEmpty())
+    }
+}

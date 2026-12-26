@@ -1,0 +1,62 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+apply plugin: 'com.google.devtools.ksp'
+
+android {
+    namespace = 'dev.vpsdeck'
+    compileSdk = 36
+    buildToolsVersion = '36.0.0'
+    defaultConfig {
+        applicationId = 'dev.vpsdeck'
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true }
+    sourceSets.main.assets.srcDir("$rootDir/licenses")
+    packaging {
+        resources {
+            excludes += ['META-INF/versions/**','META-INF/*.SF','META-INF/*.DSA','META-INF/*.RSA']
+            merges += ['META-INF/NOTICE*','META-INF/LICENSE*','META-INF/DEPENDENCIES']
+        }
+    }
+}
+kotlin { jvmToolchain(17) }
+ksp { arg('room.schemaLocation', "$projectDir/schemas") }
+dependencies {
+    implementation project(':core')
+    implementation platform('androidx.compose:compose-bom:2025.05.01')
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-core'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.1'
+    implementation 'androidx.fragment:fragment-ktx:1.8.8'
+    implementation 'androidx.biometric:biometric:1.1.0'
+    implementation 'androidx.datastore:datastore-preferences:1.1.7'
+    implementation 'androidx.room:room-runtime:2.7.2'
+    ksp 'androidx.room:room-compiler:2.7.2'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    testImplementation 'org.json:json:20250517'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+tasks.register('dependencyInventory') {
+    doLast {
+        def destination = file("$rootDir/build/evidence/runtime.tsv")
+        destination.parentFile.mkdirs()
+        def modules = configurations.debugRuntimeClasspath.incoming.resolutionResult.allComponents
+            .collect { it.moduleVersion }
+            .findAll { it != null && it.group && it.version && it.version != 'unspecified' }
+            .collect { "${it.group}:${it.name}\t${it.version}" }.unique().sort()
+        destination.text = modules.join('\n')+'\n'
+        println("Resolved ${modules.size()} runtime coordinates")
+    }
+}

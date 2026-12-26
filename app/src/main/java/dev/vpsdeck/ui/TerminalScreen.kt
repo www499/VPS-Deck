@@ -1,0 +1,221 @@
+package dev.vpsdeck.ui
+
+import android.content.ClipboardManager
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.vpsdeck.*
+import dev.vpsdeck.core.*
+import dev.vpsdeck.terminal.TerminalView
+
+@Composable fun TerminalScreen(vm:DeckVm,keyboardOpen:Boolean) {
+    val catalog=vm.catalog ?: return
+    val selected=vm.selected
+    if(selected==null) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Heading("终端")
+            Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+                Mark(Glyph.Terminal,Accent,38)
+                Text("尚无会话",fontSize=23.sp)
+                Hint("从服务器列表建立 SSH 连接。终端支持多标签，锁定时所有连接都会关闭。")
+                Primary("前往服务器"){vm.page=Page.SERVERS}
+            }
+        }
+        return
+    }
+    var close by remember {mutableStateOf<Terminal?>(null)}
+    var add by remember {mutableStateOf(false)}
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(44.dp),verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                vm.tabs.forEachIndexed { idx,tab -> key(tab.id) {
+                    val server=catalog.servers.firstOrNull{it.id==tab.serverId}
+                    val current=tab==selected
+                    val state by tab.status.collectAsStateWithLifecycle()
+                    val color=when(state.phase) {
+                        Phase.ONLINE->Accent
+                        Phase.BLOCKED,Phase.PROXY_ERROR->Danger
+                        Phase.RETRY,Phase.TUNNEL,Phase.DIAL->Amber
+                        else->Muted
+                    }
+                    Row(Modifier.height(44.dp).background(if(current)MaterialTheme.colorScheme.surface else Color.Transparent)
+                        .clickable{vm.tabId=tab.id}.padding(start=12.dp,end=if(current)0.dp else 12.dp),
+                        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Mark(Glyph.Terminal,color,16)
+                        Text((idx+1).toString()+" · "+(server?.name?:""),maxLines=1,overflow=TextOverflow.Ellipsis,
+                            modifier=Modifier.widthIn(max=138.dp),fontSize=13.sp,color=if(current)Ink else Muted)
+                        if(current) Action(Glyph.Close,"关闭终端"){close=tab}
+                    }
+                } }
+            }
+            Box {
+                Action(Glyph.Add,"新会话",Accent){add=true}
+                DropdownMenu(expanded=add,onDismissRequest={add=false}) {
+                    catalog.servers.forEach { s ->
+                        DropdownMenuItem(text={Text(s.name)},onClick={add=false;vm.connect(s)},
+                            leadingIcon={Mark(Glyph.Server,Accent,18)})
+                    }
+                    DropdownMenuItem(text={Text("服务器列表")},onClick={add=false;vm.page=Page.SERVERS})
+                }
+            }
+        }
+        HorizontalDivider(color=Hair)
+        val s=catalog.servers.firstOrNull{it.id==selected.serverId}
+        if(s!=null) key(selected.id) { SessionPane(vm,selected,s,keyboardOpen) }
+    }
+    close?.let { tab -> Verify("关闭终端？","将关闭此标签的 SSH 连接和相关通道。","断开",true,{close=null}) {
+        vm.closeTab(tab);close=null
+    } }
+}
+
+@Composable private fun ColumnScope.SessionPane(vm:DeckVm,tab:Terminal,s:Server,keyboardOpen:Boolean) {
+    val state by tab.status.collectAsStateWithLifecycle()
+    val challenge by tab.trust.collectAsStateWithLifecycle()
+    var hidden by remember {mutableStateOf(false)}
+    var history by remember {mutableStateOf<String?>(null)}
+    var paste by remember {mutableStateOf<String?>(null)}
+    var composing by remember {mutableStateOf("")}
+    var ctrl by remember {mutableStateOf(false)}
+    var alt by remember {mutableStateOf(false)}
+    var view by remember {mutableStateOf<TerminalView?>(null)}
+    var more by remember {mutableStateOf(false)}
+    var end by remember {mutableStateOf(false)}
+    val context=LocalContext.current
+    val focused=state.phase==Phase.ONLINE
+    val ready=focused || state.phase in listOf(Phase.OFFLINE,Phase.RETRY)
+    val route=vm.catalog?.routes?.firstOrNull{it.id==s.routeId}
+    fun input(text:String){
+        if(!focused){vm.notice("SSH 尚未连接");return}
+        view?.key(Keys.modify(text,ctrl,alt))
+        ctrl=false;alt=false
+    }
+    fun getClipboard(){
+        val clip=context.getSystemService(ClipboardManager::class.java).primaryClip
+        val content=if(clip==null || clip.itemCount<1) null else clip.getItemAt(0).text?.toString()
+        when {
+            content.isNullOrEmpty()->vm.notice("剪贴板中没有文本")
+            content.length>65536->vm.notice("粘贴限制为 64K 字符")
+            content.any { it.isISOControl() && it !in "\n\r\t" } ->vm.notice("文本包含控制字符，已阻止粘贴")
+            else->paste=content
+        }
+    }
+    val black=vm.options.black
+    val font=vm.options.font
+    Box(Modifier.fillMaxWidth().weight(1f).background(if(black)Color.Black else Color(0xff080d11))) {
+        if(ready) {
+            AndroidView(modifier=Modifier.fillMaxSize(),factory={ ctx ->
+                TerminalView(ctx,tab).also { v ->
+                    view=v
+                    v.onPreedit={composing=it}
+                    v.onZoom={vm.updateOptions(vm.options.copy(font=it))}
+                    v.onHistory={history=it}
+                    v.onError={vm.notice(it)}
+                }
+            },onRelease={it.release()},update={ v ->
+                v.onInput={ text->input(text) }
+                v.configure(font,black)
+            })
+        } else {
+            Column(Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).padding(22.dp),
+                horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                if(state.phase in listOf(Phase.DIAL,Phase.TUNNEL)) CircularProgressIndicator(Modifier.size(26.dp),strokeWidth=2.dp)
+                else Mark(Glyph.Shield,if(state.phase==Phase.BLOCKED) Danger else Muted,32)
+                Status(state)
+                Hint(state.note)
+                Hint((route?.mode?.title ?: "无代理")+" → "+s.host)
+                if(state.phase in listOf(Phase.BLOCKED,Phase.PROXY_ERROR,Phase.CLOSED)) {
+                    if(challenge!=null) OutlinedButton(onClick={hidden=false}){Text("查看主机指纹")}
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick={vm.editor=s}){Text("编辑配置")}
+                        Primary("重新连接"){vm.reconnect(tab)}
+                    }
+                }
+            }
+        }
+        if(composing.isNotEmpty()) Text(composing,Modifier.align(Alignment.BottomStart)
+            .background(MaterialTheme.colorScheme.surface).padding(6.dp),color=Accent)
+    }
+    if(!focused && ready) {
+        Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically) {
+            Hint(state.note,Amber,Modifier.weight(1f))
+            TextButton(onClick={vm.reconnect(tab)}){Text("重连")}
+        }
+    }
+    if(focused) {
+        Row(Modifier.fillMaxWidth().height(44.dp).background(MaterialTheme.colorScheme.surface),
+            verticalAlignment=Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal=3.dp),
+                horizontalArrangement=Arrangement.spacedBy(3.dp)) {
+                Keys.strip.forEach { (label,value) ->
+                    val on=(ctrl&&label=="Ctrl")||(alt&&label=="Alt")
+                    Box(Modifier.height(40.dp).widthIn(min=39.dp).clip(RoundedCornerShape(6.dp))
+                        .background(if(on) Accent else Color.Transparent).clickable {
+                            when(label){
+                                "Ctrl" -> ctrl=!ctrl
+                                "Alt" -> alt=!alt
+                                else -> input(value)
+                            }
+                        }.padding(horizontal=6.dp),contentAlignment=Alignment.Center) {
+                        Text(label,fontSize=if(label in "←↑↓→")20.sp else 14.sp,fontFamily=Mono,color=if(on)Color.Black else Ink)
+                    }
+                }
+            }
+            Action(Glyph.Keyboard,"键盘",Accent){if(keyboardOpen)view?.hideIme() else view?.showIme()}
+            Box {
+                Action(Glyph.More,"终端工具"){more=true}
+                DropdownMenu(expanded=more,onDismissRequest={more=false}) {
+                    DropdownMenuItem(text={Text("选择与复制")},leadingIcon={Mark(Glyph.Copy,Muted,18)},
+                        onClick={more=false;view?.history()})
+                    DropdownMenuItem(text={Text("粘贴")},leadingIcon={Mark(Glyph.Clipboard,Muted,18)},
+                        onClick={more=false;getClipboard()})
+                    DropdownMenuItem(text={Text("增大字号")},enabled=font<30,onClick={vm.updateOptions(vm.options.copy(font=font+1))})
+                    DropdownMenuItem(text={Text("减小字号")},enabled=font>9,onClick={vm.updateOptions(vm.options.copy(font=font-1))})
+                    DropdownMenuItem(text={Text("断开",color=Danger)},onClick={more=false;end=true})
+                }
+            }
+        }
+        if(!keyboardOpen) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                Status(state)
+                Hint((route?.mode?.title?:"")+" · "+state.latency+" ms")
+                Hint("出口未验证",Amber)
+            }
+        }
+    }
+    challenge?.let { issue ->
+        if(!hidden) HostDialog(s,issue,{hidden=true}){vm.trust(s,issue.observed,false)}
+    }
+    history?.let { content ->
+        AlertDialog(onDismissRequest={history=null},title={Text("长按选择并复制")},text={
+            val scroll=rememberScrollState()
+            LaunchedEffect(Unit){scroll.scrollTo(scroll.maxValue)}
+            SelectionContainer {
+                Text(content.ifEmpty {"暂无输出"},fontFamily=Mono,fontSize=13.sp,
+                    modifier=Modifier.fillMaxWidth().heightIn(max=440.dp).verticalScroll(scroll))
+            }
+        },confirmButton={TextButton(onClick={history=null}){Text("关闭")}})
+    }
+    paste?.let { content ->
+        AlertDialog(onDismissRequest={paste=null},title={Text("粘贴到 "+s.name+"？")},text={
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Hint("共 "+content.length+" 个字符。换行可能立即执行命令。",Amber)
+                Text(content,Modifier.heightIn(max=200.dp).verticalScroll(rememberScrollState()),fontFamily=Mono,fontSize=13.sp)
+            }
+        },confirmButton={TextButton(onClick={if(focused)view?.paste(content);paste=null}){Text("粘贴")}},
+            dismissButton={TextButton(onClick={paste=null}){Text("取消")}})
+    }
+    if(end) Verify("断开连接？","此终端的现有连接会关闭。","断开",true,{end=false}) {vm.closeTab(tab)}
+}
