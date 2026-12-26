@@ -45,6 +45,8 @@ const val EXIT_NOTE = "实际代理出口未经验证。外部客户端的 DIREC
                                 when(vm.page) {
                                     Page.SERVERS -> Servers(vm)
                                     Page.TERMINAL -> TerminalScreen(vm,keyboardOpen)
+                                    Page.FILES -> FilesScreen(vm)
+                                    Page.MONITOR -> MonitorScreen(vm)
                                     Page.SETTINGS -> Settings(vm)
                                 }
                             }
@@ -70,6 +72,8 @@ const val EXIT_NOTE = "实际代理出口未经验证。外部客户端的 DIREC
             val icon = when(page) {
                 Page.SERVERS -> Glyph.Server
                 Page.TERMINAL -> Glyph.Terminal
+                Page.FILES -> Glyph.Folder
+                Page.MONITOR -> Glyph.Chart
                 Page.SETTINGS -> Glyph.Settings
             }
             Column(Modifier.weight(1f).clickable { vm.page=page }.padding(vertical=6.dp),

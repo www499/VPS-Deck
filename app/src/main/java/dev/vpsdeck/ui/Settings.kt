@@ -49,6 +49,8 @@ import dev.vpsdeck.core.*
                     onValueChangeFinished={vm.updateOptions(opts.copy(font=size.toInt()))})
                 Text("VPS Deck  /  中文 UTF-8",fontFamily=Mono,fontSize=size.toInt().sp,color=Accent)
             }
+            Section("快捷命令")
+            Panel { ShortcutList(vm) }
             Section("安全")
             Panel {
                 Text("切换到后台后锁定")

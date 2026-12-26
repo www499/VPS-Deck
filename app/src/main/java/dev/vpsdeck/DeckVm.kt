@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-enum class Page(val title: String) { SERVERS("服务器"), TERMINAL("终端"), SETTINGS("设置") }
+enum class Page(val title: String) { SERVERS("服务器"), TERMINAL("终端"), FILES("文件"), MONITOR("监控"), SETTINGS("设置") }
 
 class DeckVm(app: Application) : AndroidViewModel(app) {
     private val deck = app as DeckApp
@@ -33,6 +33,53 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
     val tabs = mutableStateListOf<Terminal>()
     var tabId by mutableStateOf("")
     val selected get() = tabs.firstOrNull { it.id == tabId }
+    val metrics = mutableStateMapOf<String,List<Metrics>>()
+    val metricErrors = mutableStateMapOf<String,String>()
+    private val monitors = mutableMapOf<String,Job>()
+    private var forceSample by mutableIntStateOf(0)
+    fun refresh() { forceSample++ }
+
+    private fun track(tab:Terminal) {
+        val id=tab.serverId
+        if (monitors.containsKey(id)) return
+        monitors[id] = viewModelScope.launch {
+            var previous:Link? = null
+            while(isActive) {
+                val source = tabs.asSequence().filter { it.serverId == id }.mapNotNull { it.connection.value }
+                    .firstOrNull { it.connected }
+                if (source==null) {
+                    metrics.remove(id)
+                    metricErrors.remove(id)
+                    previous=null
+                    delay(600)
+                    continue
+                }
+                if(previous!==source) metrics.remove(id)
+                previous=source
+                val existing=metrics[id].orEmpty()
+                val revision=forceSample
+                try {
+                    val current=runInterruptible(Dispatchers.IO){source.metrics(existing.lastOrNull())}
+                    ensureActive()
+                    if(source.connected) metrics[id]=(existing+current).takeLast(90)
+                    metricErrors.remove(id)
+                } catch(e:CancellationException){throw e}
+                catch(_:Exception){ metricErrors[id]="无法读取系统指标，请检查远程 shell 与 /proc 权限" }
+                val updated=SystemClock.elapsedRealtime()
+                while(isActive && source.connected && revision==forceSample) {
+                    val interval=when {
+                        !foreground.value -> 60
+                        page==Page.MONITOR && selected?.serverId==id -> options.refresh
+                        page==Page.SERVERS -> maxOf(options.refresh,12)
+                        else -> maxOf(options.refresh,30)
+                    }
+                    if (SystemClock.elapsedRealtime()-updated >= interval*1000L) break
+                    delay(600)
+                }
+            }
+        }
+    }
+
     val notices = MutableSharedFlow<String>(extraBufferCapacity = 10)
     fun notice(text: String) { notices.tryEmit(text) }
     var editor by mutableStateOf<Any?>(null)
@@ -113,6 +160,10 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
         editor = null
         tabs.toList().forEach { it.close() }
         tabs.clear()
+        monitors.values.forEach { it.cancel() }
+        monitors.clear()
+        metrics.clear()
+        metricErrors.clear()
         tabId = ""
         deck.gate.invalidate()
         session?.close()
@@ -204,6 +255,7 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
         tabId = tab.id
         page = Page.TERMINAL
         tab.start()
+        track(tab)
     }
     fun reconnect(tab: Terminal) {
         val s = catalog?.servers?.firstOrNull { it.id == tab.serverId } ?: return
@@ -213,6 +265,11 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
     fun closeTab(tab: Terminal) {
         tab.close()
         tabs.remove(tab)
+        if (tabs.none { it.serverId==tab.serverId }) {
+            monitors.remove(tab.serverId)?.cancel()
+            metrics.remove(tab.serverId)
+            metricErrors.remove(tab.serverId)
+        }
         if (tabId == tab.id) tabId = tabs.lastOrNull()?.id.orEmpty()
     }
 

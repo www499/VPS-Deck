@@ -78,6 +78,8 @@ fun main(args: Array<String>) {
     }
     rejected<ConnectionFailure.Login>("incorrect login") { connect(password.copy(secret="invalid")) }
     connect(server,route("auth")).use { link ->
+        remoteChecks(link)
+        interactiveChecks(link)
         link.shell().use { pty ->
             pty.send("printf 'lang=%s term=%s\\n' '中文' \"\$TERM\"\r".toByteArray())
             pty.expect("lang=中文 term=xterm-256color")

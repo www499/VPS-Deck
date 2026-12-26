@@ -13,3 +13,7 @@ Android 10 及以上的本地 VPS 管理工具。Kotlin、Compose Material 3，A
 在 Android Studio 中打开包含 settings.gradle 的工程根目录，选择 JDK 17。Codex Linux 新实例先执行 bash setup.sh，已有 SDK 的普通开发机可使用标准 ANDROID_HOME 和 JAVA_HOME。执行 bash verify.sh 生成 app/build/outputs/apk/debug/app-debug.apk。已缓存时可使用 bash verify.sh --offline。
 
 运行 python3 tools/lab.py 需要 Debian、OpenSSH、rootless Docker 和 strace。运行 python3 tools/renderer_test.py 需要 Chromium 和 Python Playwright。GitHub Actions 的 Android debug APK 工作流只生成测试签名，未配置任何发布证书。
+
+### P1
+
+进入已连接的标签后可切换到文件或监控。点文件名编辑 UTF-8 文本，用行末菜单上传、下载或操作项目。编辑默认先做备份，远程替换可能更改所有权和 ACL。监控曲线由 SSH 通道读取 /proc 和系统命令生成。设置页可保存快捷命令，终端工具菜单中确认后发送。

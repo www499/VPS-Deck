@@ -91,6 +91,7 @@ import dev.vpsdeck.terminal.TerminalView
     var alt by remember {mutableStateOf(false)}
     var view by remember {mutableStateOf<TerminalView?>(null)}
     var more by remember {mutableStateOf(false)}
+    var shortcuts by remember {mutableStateOf(false)}
     var end by remember {mutableStateOf(false)}
     val context=LocalContext.current
     val focused=state.phase==Phase.ONLINE
@@ -176,6 +177,8 @@ import dev.vpsdeck.terminal.TerminalView
             Box {
                 Action(Glyph.More,"终端工具"){more=true}
                 DropdownMenu(expanded=more,onDismissRequest={more=false}) {
+                    DropdownMenuItem(text={Text("快捷命令")},leadingIcon={Mark(Glyph.Terminal,Muted,18)},
+                        onClick={more=false;shortcuts=true})
                     DropdownMenuItem(text={Text("选择与复制")},leadingIcon={Mark(Glyph.Copy,Muted,18)},
                         onClick={more=false;view?.history()})
                     DropdownMenuItem(text={Text("粘贴")},leadingIcon={Mark(Glyph.Clipboard,Muted,18)},
@@ -217,5 +220,13 @@ import dev.vpsdeck.terminal.TerminalView
         },confirmButton={TextButton(onClick={if(focused)view?.paste(content);paste=null}){Text("粘贴")}},
             dismissButton={TextButton(onClick={paste=null}){Text("取消")}})
     }
+    if(shortcuts && focused) AlertDialog(onDismissRequest={shortcuts=false},title={Text("快捷命令")},text={
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            ShortcutList(vm) { cmd->
+                shortcuts=false
+                if(!tab.send(cmd+"\r"))vm.notice("发送失败，连接已断开")
+            }
+        }
+    },confirmButton={TextButton(onClick={shortcuts=false}){Text("完成")}})
     if(end) Verify("断开连接？","此终端的现有连接会关闭。","断开",true,{end=false}) {vm.closeTab(tab)}
 }

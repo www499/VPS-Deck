@@ -147,6 +147,13 @@ import dev.vpsdeck.core.*
             if(s.auto) Hint("默认",Accent)
             if(s.group.isNotBlank()) Text(s.group,Modifier.widthIn(max=86.dp),color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp)
         }
+        if(online>=0) vm.metrics[s.id]?.lastOrNull()?.let { metric ->
+            ScrollRow {
+                Hint("CPU "+pct(metric.cpu))
+                Hint("内存 "+pct(metric.memoryPercent()))
+                Hint("↓ "+speed(metric.down))
+            }
+        }
         if(state.note.isNotBlank()) Hint(state.note,if(state.phase==Phase.BLOCKED)Danger else Muted)
         HorizontalDivider(color=Hair)
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
