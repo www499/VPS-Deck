@@ -36,7 +36,7 @@ bash verify.sh
 
 两种测试包的应用 ID 相同。不同构建机可能生成不同证书，覆盖安装需要同一签名。卸载会清除本机密钥。仓库不需要、也不含签名私钥。
 
-[GitHub Actions 工作流](.github/workflows/android.yml) 在推送、拉取请求或手动触发时编译，将两个测试 APK 和 SHA256SUMS 上传为 VPS-Deck-test，将验证日志上传为 VPS-Deck-evidence。交付过程没有推送到外部仓库。
+[GitHub Actions 工作流](.github/workflows/android.yml) 在推送、拉取请求或手动触发时编译，将两个测试 APK 和 SHA256SUMS 上传为 VPS-Deck-test，将验证日志上传为 VPS-Deck-evidence。在 [Actions 构建记录](https://github.com/www499/VPS-Deck/actions/workflows/android.yml) 中打开一次成功的构建，在页面下方的 Artifacts 下载 VPS-Deck-test，解压后选择 VPS-Deck-trial.apk。
 
 ## 工程结构
 
