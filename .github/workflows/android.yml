@@ -10,14 +10,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: corretto
           java-version: '17'
           cache: gradle
+          problem-matcher: true
       - name: Install API 36 from the Android SDK
         shell: bash
         run: |
@@ -32,7 +33,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk VPS-Deck-debug.apk
           cp app/build/outputs/apk/trial/app-trial.apk VPS-Deck-trial.apk
           sha256sum VPS-Deck-trial.apk VPS-Deck-debug.apk > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: VPS-Deck-test
           if-no-files-found: error
@@ -40,7 +41,7 @@ jobs:
             VPS-Deck-trial.apk
             VPS-Deck-debug.apk
             SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: VPS-Deck-evidence

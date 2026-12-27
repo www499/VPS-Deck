@@ -38,6 +38,8 @@ bash verify.sh
 
 [GitHub Actions 工作流](.github/workflows/android.yml) 在推送、拉取请求或手动触发时编译，将两个测试 APK 和 SHA256SUMS 上传为 VPS-Deck-test，将验证日志上传为 VPS-Deck-evidence。在 [Actions 构建记录](https://github.com/www499/VPS-Deck/actions/workflows/android.yml) 中打开一次成功的构建，在页面下方的 Artifacts 下载 VPS-Deck-test，解压后选择 VPS-Deck-trial.apk。
 
+每次 GitHub 托管构建会生成临时测试证书。请在解压目录运行 `sha256sum -c SHA256SUMS`，使用本次构建附带的校验清单。文档里旧版本的哈希只适用于当时交付的文件。若已经安装其他构建的测试包，请先核对签名，避免因卸载丢失服务器配置和凭据。
+
 ## 工程结构
 
 - `app` 是 Android 客户端。Compose 负责界面，DeckVm 维护页面与会话状态。Room 保存 AES-GCM 密文，Android Keystore 保护目录密钥，DataStore 保存不敏感的偏好。
