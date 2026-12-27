@@ -19,6 +19,8 @@ ssh=Path('core/src/main/kotlin/dev/vpsdeck/core/Ssh.kt').read_text()
 assert 'setSocketFactory(TunnelOnly(' in ssh
 assert 'setConfig("StrictHostKeyChecking", "yes")' in ssh
 assert 'server.fingerprint' in ssh
+assert 'jsch.getSession(server.user, CHANNEL_LABEL, CHANNEL_PORT)' in ssh
+assert 'server.host' not in ssh
 manifest=Path('app/src/main/AndroidManifest.xml').read_text()
 assert 'android:allowBackup="false"' in manifest
 permissions=set(re.findall('android.permission.([A-Z_]+)',manifest))

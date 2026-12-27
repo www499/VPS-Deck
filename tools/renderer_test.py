@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
 source = (root/'app/src/main/java/dev/vpsdeck/terminal/TerminalView.kt').read_text()
-doc = source.split('return """',1)[1].split('""".also',1)[0]
+doc = re.search(r'"""(<!DOCTYPE html>.*?</html>)"""',source,re.S).group(1)
 for asset in ('xterm.css','xterm.js','bridge.js'):
     doc = doc.replace('${asset("'+asset+'")}',(root/'app/src/main/assets/term'/asset).read_text())
 with sync_playwright() as pw:

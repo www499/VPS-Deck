@@ -3,25 +3,30 @@ package dev.vpsdeck.terminal
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
-import androidx.core.net.toUri
 import android.os.Bundle
 import android.text.InputType
 import android.util.Base64
 import android.view.*
 import android.view.inputmethod.*
 import android.webkit.*
+import androidx.core.net.toUri
 import dev.vpsdeck.core.Keys
 import dev.vpsdeck.core.Terminal
 import java.io.ByteArrayInputStream
+import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
-/** The local xterm.js emulator has no URL loader, native JavaScript object, file or network access. */
-@SuppressLint("SetJavaScriptEnabled","ViewConstructor","ClickableViewAccessibility")
+/**
+ * The local xterm.js emulator has no URL loader, native JavaScript object, file or network access.
+ */
+@SuppressLint("SetJavaScriptEnabled", "ViewConstructor", "ClickableViewAccessibility")
 class TerminalView(context: Context, private val tab: Terminal) : WebView(context) {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     var onInput: (String) -> Unit = {}
+    var onPasteRequest: (String) -> Unit = {}
+    var onRenderFailure: () -> Unit = {}
+    private val binding = tab.connection.value
     var onZoom: (Int) -> Unit = {}
     var onHistory: (String) -> Unit = {}
     var onPreedit: (String) -> Unit = {}
@@ -34,14 +39,17 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
     private var font = 14
     private var oled = false
     private var pending = ""
-    private val ime get() = context.getSystemService(InputMethodManager::class.java)
+    private val ime
+        get() = context.getSystemService(InputMethodManager::class.java)
+
     init {
-        setBackgroundColor(Color.rgb(8,13,17))
+        setBackgroundColor(Color.rgb(8, 13, 17))
         isFocusable = true
         isFocusableInTouchMode = true
         isSaveEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        if (android.os.Build.VERSION.SDK_INT >= 30) importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false
@@ -57,75 +65,135 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
             textZoom = 100
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
-        webChromeClient = object : WebChromeClient() {
-            override fun onConsoleMessage(consoleMessage: ConsoleMessage?) = true
-            override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
-        }
-        webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                WebResourceResponse("text/plain","UTF-8",403,"Denied",emptyMap(),ByteArrayInputStream(ByteArray(0)))
-            override fun onPageFinished(view: WebView, url: String?) {
-                if (channel != null || dead || url != ORIGIN) return
-                val pair = createWebMessageChannel()
-                channel = pair[0]
-                pair[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
-                    override fun onMessage(port: WebMessagePort, message: WebMessage) {
-                        if (!dead) runCatching { receive(JSONObject(message.data ?: return)) }
-                            .onFailure { onError("终端渲染消息异常") }
-                    }
-                })
-                postWebMessage(WebMessage("attach",arrayOf(pair[1])),ORIGIN.toUri())
+        webChromeClient =
+            object : WebChromeClient() {
+                override fun onConsoleMessage(consoleMessage: ConsoleMessage?) = true
+
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    request.deny()
+                }
             }
-            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                dead = true
-                main.cancel()
-                onError("系统已回收终端渲染器，请切换页面后返回")
-                return true
+        webViewClient =
+            object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                    true
+
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
+                    WebResourceResponse(
+                        "text/plain",
+                        "UTF-8",
+                        403,
+                        "Denied",
+                        emptyMap(),
+                        ByteArrayInputStream(ByteArray(0)),
+                    )
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (channel != null || dead || url != ORIGIN) return
+                    val pair = createWebMessageChannel()
+                    channel = pair[0]
+                    pair[0].setWebMessageCallback(
+                        object : WebMessagePort.WebMessageCallback() {
+                            override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                                if (!dead)
+                                    runCatching { receive(JSONObject(message.data ?: return)) }
+                                        .onFailure { onError("终端渲染消息异常") }
+                            }
+                        }
+                    )
+                    postWebMessage(WebMessage("attach", arrayOf(pair[1])), ORIGIN.toUri())
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView,
+                    detail: RenderProcessGoneDetail,
+                ): Boolean {
+                    dead = true
+                    main.cancel()
+                    onRenderFailure()
+                    return true
+                }
             }
-        }
         main.launch {
-            val html = withContext(Dispatchers.IO) { document(context.applicationContext) }
-            loadDataWithBaseURL(ORIGIN,html,"text/html","utf-8",null)
-            delay(9000)
-            if (!ready) onError("本地终端加载失败，请更新 Android System WebView")
+            try {
+                val html = withContext(Dispatchers.IO) { document(context.applicationContext) }
+                loadDataWithBaseURL(ORIGIN, html, "text/html", "utf-8", ORIGIN)
+                delay(9000)
+                if (!ready) onRenderFailure()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                onRenderFailure()
+            }
         }
         main.launch { tab.transcript.offset.collect { pump() } }
     }
 
     private fun receive(msg: JSONObject) {
         when (msg.getString("kind")) {
-            "ready" -> { ready=true; appearance(); pump() }
-            "ack" -> {
-                tab.transcript.renderedUntil = maxOf(tab.transcript.renderedUntil,offset)
-                awaiting=false
+            "ready" -> {
+                ready = true
+                appearance()
                 pump()
             }
-            "send" -> if (!tab.send(msg.getString("data"))) onError("终端未连接或输入队列已满")
-            "binary" -> tab.sendBytes(Base64.decode(msg.getString("data"),Base64.NO_WRAP))
-            "size" -> msg.getJSONArray("data").let { tab.resize(it.getInt(0),it.getInt(1)) }
+            "ack" -> {
+                tab.transcript.renderedUntil = maxOf(tab.transcript.renderedUntil, offset)
+                awaiting = false
+                pump()
+            }
+            "send" ->
+                if (!tab.sendFrom(binding, msg.getString("data").toByteArray()))
+                    onError("终端未连接或输入队列已满")
+            "binary" -> tab.sendFrom(binding, Base64.decode(msg.getString("data"), Base64.NO_WRAP))
+            "size" -> msg.getJSONArray("data").let { tab.resize(it.getInt(0), it.getInt(1)) }
             "text" -> onHistory(msg.getString("data"))
         }
     }
+
     private fun pump() {
         if (awaiting || !ready || dead) return
         val old = tab.transcript.renderedUntil - offset
-        val part = tab.transcript.read(offset,if (old > 0) minOf(old,32768).toInt() else 32768)
+        val part = tab.transcript.read(offset, if (old > 0) minOf(old, 32768).toInt() else 32768)
         if (part.bytes.isEmpty()) return
         offset = part.next
         awaiting = true
-        val msg = JSONObject().put("kind","bytes").put("data",Base64.encodeToString(part.bytes,Base64.NO_WRAP))
-            .put("gap",part.gap).put("replay",old>0)
+        val msg =
+            JSONObject()
+                .put("kind", "bytes")
+                .put("data", Base64.encodeToString(part.bytes, Base64.NO_WRAP))
+                .put("gap", part.gap)
+                .put("replay", old > 0)
         channel?.postMessage(WebMessage(msg.toString()))
     }
+
     private fun transmit(kind: String, value: Any = "") {
-        if (ready && !dead) channel?.postMessage(WebMessage(JSONObject().put("kind",kind).put("data",value).toString()))
+        if (ready && !dead)
+            channel?.postMessage(
+                WebMessage(JSONObject().put("kind", kind).put("data", value).toString())
+            )
     }
-    fun key(text: String) { if (ready) transmit("key",text) else onError("终端正在加载") }
-    fun paste(text: String) { if (ready) transmit("paste",text) else onError("终端正在加载") }
-    fun history() { transmit("snapshot") }
-    fun showIme() { requestFocus(); ime.showSoftInput(this,InputMethodManager.SHOW_IMPLICIT) }
-    fun hideIme() { ime.hideSoftInputFromWindow(windowToken,0) }
+
+    fun key(text: String) {
+        if (ready) transmit("key", text) else onError("终端正在加载")
+    }
+
+    fun paste(text: String) {
+        if (ready) transmit("paste", text) else onError("终端正在加载")
+    }
+
+    fun history() {
+        transmit("snapshot")
+    }
+
+    fun showIme() {
+        requestFocus()
+        ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    fun hideIme() {
+        ime.hideSoftInputFromWindow(windowToken, 0)
+    }
+
     fun configure(size: Int, black: Boolean) {
         if (font != size || oled != black) {
             font = size
@@ -133,10 +201,12 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
             appearance()
         }
     }
+
     private fun appearance() {
-        transmit("font",font)
-        transmit("theme",if (oled) "#000000" else "#080d11")
+        transmit("font", font)
+        transmit("theme", if (oled) "#000000" else "#080d11")
     }
+
     fun release() {
         main.cancel()
         runCatching { channel?.close() }
@@ -144,34 +214,64 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
         dead = true
         destroy()
     }
+
     private var scaleFont = 14f
     private var zooming = false
-    private val pinch = ScaleGestureDetector(context,object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-            scaleFont = font.toFloat()
-            zooming = true
-            return true
-        }
-        override fun onScale(detector: ScaleGestureDetector): Boolean {
-            scaleFont = (scaleFont * detector.scaleFactor).coerceIn(9f,30f)
-            if (scaleFont.roundToInt() != font) onZoom(scaleFont.roundToInt())
-            return true
-        }
-    })
+    private val pinch =
+        ScaleGestureDetector(
+            context,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                    scaleFont = font.toFloat()
+                    zooming = true
+                    return true
+                }
+
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    scaleFont = (scaleFont * detector.scaleFactor).coerceIn(9f, 30f)
+                    if (scaleFont.roundToInt() != font) onZoom(scaleFont.roundToInt())
+                    return true
+                }
+            },
+        )
     private var distance = 0f
-    private val gesture = GestureDetector(context,object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean { distance = 0f; return true }
-        override fun onSingleTapUp(e: MotionEvent): Boolean { if (!zooming) showIme(); return true }
-        override fun onLongPress(e: MotionEvent) { if (!zooming) history() }
-        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-            if (!zooming) {
-                distance += dy / (font * 1.13f * resources.displayMetrics.density)
-                val lines = distance.toInt()
-                if (lines != 0) { transmit("scroll", lines); distance -= lines }
-            }
-            return true
-        }
-    })
+    private val gesture =
+        GestureDetector(
+            context,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean {
+                    distance = 0f
+                    return true
+                }
+
+                override fun onSingleTapUp(e: MotionEvent): Boolean {
+                    if (!zooming) showIme()
+                    return true
+                }
+
+                override fun onLongPress(e: MotionEvent) {
+                    if (!zooming) history()
+                }
+
+                override fun onScroll(
+                    e1: MotionEvent?,
+                    e2: MotionEvent,
+                    dx: Float,
+                    dy: Float,
+                ): Boolean {
+                    if (!zooming) {
+                        distance += dy / (font * 1.13f * resources.displayMetrics.density)
+                        val lines = distance.toInt()
+                        if (lines != 0) {
+                            transmit("scroll", lines)
+                            distance -= lines
+                        }
+                    }
+                    return true
+                }
+            },
+        )
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) zooming = false
         if (event.pointerCount > 1) zooming = true
@@ -181,86 +281,134 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
     }
 
     override fun onCheckIsTextEditor() = true
-    private fun compose(value: String) { pending = value; onPreedit(value) }
+
+    private fun compose(value: String) {
+        pending = value
+        onPreedit(value)
+    }
+
+    private fun commitInput(text: String) {
+        if (dead || text.isEmpty()) return
+        when {
+            text == "\r" || text == "\n" || text == "\r\n" -> onInput("\r")
+            text.length > 1 && text.any { it.isISOControl() } -> onPasteRequest(text)
+            else -> onInput(text)
+        }
+    }
+
     override fun onCreateInputConnection(info: EditorInfo): InputConnection {
-        info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        info.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        info.inputType =
+            InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                InputType.TYPE_TEXT_VARIATION_NORMAL
+        info.imeOptions =
+            EditorInfo.IME_ACTION_NONE or
+                EditorInfo.IME_FLAG_NO_EXTRACT_UI or
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         info.initialSelStart = 0
         info.initialSelEnd = 0
-        return object : BaseInputConnection(this,true) {
+        return object : BaseInputConnection(this, true) {
             override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 compose(text?.toString().orEmpty())
                 return true
             }
+
             override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
                 compose("")
-                text?.toString()?.takeIf(String::isNotEmpty)?.let { onInput(it.replace('\n','\r')) }
+                commitInput(text?.toString().orEmpty())
                 return true
             }
+
             override fun finishComposingText(): Boolean {
-                if (pending.isNotEmpty()) { val value = pending; compose(""); onInput(value) }
+                if (pending.isNotEmpty()) {
+                    val value = pending
+                    compose("")
+                    commitInput(value)
+                }
                 return true
             }
+
             override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                if (pending.isNotEmpty()) compose(pending.dropLast(beforeLength.coerceIn(0,pending.length)))
+                if (pending.isNotEmpty())
+                    compose(pending.dropLast(beforeLength.coerceIn(0, pending.length)))
                 else {
                     if (beforeLength > 0) onInput("\u007f".repeat(beforeLength.coerceAtMost(128)))
                     if (afterLength > 0) onInput("\u001b[3~".repeat(afterLength.coerceAtMost(128)))
                 }
                 return true
             }
-            override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int) =
-                deleteSurroundingText(beforeLength,afterLength)
+
+            override fun deleteSurroundingTextInCodePoints(
+                beforeLength: Int,
+                afterLength: Int,
+            ): Boolean {
+                if (pending.isEmpty()) return deleteSurroundingText(beforeLength, afterLength)
+                val count = beforeLength.coerceIn(0, pending.codePointCount(0, pending.length))
+                compose(pending.substring(0, pending.offsetByCodePoints(pending.length, -count)))
+                return true
+            }
+
             override fun performEditorAction(actionCode: Int): Boolean {
                 finishComposingText()
                 onInput("\r")
                 return true
             }
+
             override fun sendKeyEvent(event: KeyEvent): Boolean {
                 if (event.action == KeyEvent.ACTION_DOWN) return hardware(event)
                 return true
             }
+
             override fun performPrivateCommand(action: String?, data: Bundle?) = false
         }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        hardware(event) || super.onKeyDown(keyCode,event)
+        hardware(event) || super.onKeyDown(keyCode, event)
 
     private fun hardware(event: KeyEvent): Boolean {
-        val text = when(val k = event.keyCode) {
-            KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) "\u001b[Z" else "\t"
-            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "\r"
-            KeyEvent.KEYCODE_ESCAPE -> Keys.ESC
-            KeyEvent.KEYCODE_DEL -> "\u007f"
-            KeyEvent.KEYCODE_FORWARD_DEL -> "\u001b[3~"
-            KeyEvent.KEYCODE_DPAD_UP -> "\u001b[A"
-            KeyEvent.KEYCODE_DPAD_DOWN -> "\u001b[B"
-            KeyEvent.KEYCODE_DPAD_LEFT -> "\u001b[D"
-            KeyEvent.KEYCODE_DPAD_RIGHT -> "\u001b[C"
-            KeyEvent.KEYCODE_MOVE_HOME -> "\u001b[H"
-            KeyEvent.KEYCODE_MOVE_END -> "\u001b[F"
-            KeyEvent.KEYCODE_PAGE_UP -> "\u001b[5~"
-            KeyEvent.KEYCODE_PAGE_DOWN -> "\u001b[6~"
-            in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 ->
-                Keys.strip.first { it.first == "F" + (1 + k - KeyEvent.KEYCODE_F1) }.second
-            else -> {
-                val code = event.getUnicodeChar(event.metaState and
-                    (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON))
-                if (code !in 1..0x10ffff) return false
-                String(Character.toChars(code))
+        val text =
+            when (val k = event.keyCode) {
+                KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) "\u001b[Z" else "\t"
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER -> "\r"
+                KeyEvent.KEYCODE_ESCAPE -> Keys.ESC
+                KeyEvent.KEYCODE_DEL -> "\u007f"
+                KeyEvent.KEYCODE_FORWARD_DEL -> "\u001b[3~"
+                KeyEvent.KEYCODE_DPAD_UP -> "\u001b[A"
+                KeyEvent.KEYCODE_DPAD_DOWN -> "\u001b[B"
+                KeyEvent.KEYCODE_DPAD_LEFT -> "\u001b[D"
+                KeyEvent.KEYCODE_DPAD_RIGHT -> "\u001b[C"
+                KeyEvent.KEYCODE_MOVE_HOME -> "\u001b[H"
+                KeyEvent.KEYCODE_MOVE_END -> "\u001b[F"
+                KeyEvent.KEYCODE_PAGE_UP -> "\u001b[5~"
+                KeyEvent.KEYCODE_PAGE_DOWN -> "\u001b[6~"
+                in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 ->
+                    Keys.strip.first { it.first == "F" + (1 + k - KeyEvent.KEYCODE_F1) }.second
+                else -> {
+                    val code =
+                        event.getUnicodeChar(
+                            event.metaState and
+                                (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON)
+                        )
+                    if (code !in 1..0x10ffff) return false
+                    String(Character.toChars(code))
+                }
             }
-        }
-        onInput(Keys.modify(text,event.isCtrlPressed,event.isAltPressed))
+        onInput(Keys.modify(text, event.isCtrlPressed, event.isAltPressed))
         return true
     }
 
     companion object {
         private const val ORIGIN = "https://terminal.invalid/"
         @Volatile private var cached: String? = null
+
         private fun document(context: Context): String {
-            cached?.let { return it }
-            fun asset(name: String) = context.assets.open("term/$name").bufferedReader().use { it.readText() }
+            cached?.let {
+                return it
+            }
+            fun asset(name: String) =
+                context.assets.open("term/$name").bufferedReader().use { it.readText() }
             return """<!DOCTYPE html><html><head><meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
                 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'nonce-deckLocalOnly'">
@@ -270,7 +418,8 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
                 </style></head><body><div id="term"></div>
                 <script nonce="deckLocalOnly">${asset("xterm.js")}
                 </script><script nonce="deckLocalOnly">${asset("bridge.js")}
-                </script></body></html>""".also { cached = it }
+                </script></body></html>"""
+                .also { cached = it }
         }
     }
 }

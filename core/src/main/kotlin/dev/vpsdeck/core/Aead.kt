@@ -7,6 +7,7 @@ import javax.crypto.spec.GCMParameterSpec
 /** AEAD from the platform provider. The provider generates a fresh IV on every encryption. */
 object Aead {
     private const val TRANSFORM = "AES/GCM/NoPadding"
+
     fun seal(key: SecretKey, bytes: ByteArray, domain: String): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORM)
         cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -14,6 +15,7 @@ object Aead {
         require(cipher.iv.size == 12)
         return cipher.iv + cipher.doFinal(bytes)
     }
+
     fun open(key: SecretKey, bytes: ByteArray, domain: String): ByteArray {
         require(bytes.size >= 28)
         val cipher = Cipher.getInstance(TRANSFORM)

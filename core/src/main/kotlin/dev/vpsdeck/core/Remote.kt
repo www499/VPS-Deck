@@ -10,21 +10,30 @@ internal class Capture(private val limit: Int) : OutputStream() {
     private val bytes = ByteArrayOutputStream()
     var truncated = false
         private set
-    @Synchronized override fun write(b: Int) {
-        if (bytes.size() < limit) bytes.write(b) else truncated=true
+
+    @Synchronized
+    override fun write(b: Int) {
+        if (bytes.size() < limit) bytes.write(b) else truncated = true
     }
-    @Synchronized override fun write(b: ByteArray, off: Int, len: Int) {
-        val count = minOf(limit-bytes.size(),len)
-        bytes.write(b,off,count)
-        if (count < len) truncated=true
+
+    @Synchronized
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        val count = minOf(limit - bytes.size(), len)
+        bytes.write(b, off, count)
+        if (count < len) truncated = true
     }
+
     @Synchronized fun text() = bytes.toString("UTF-8")
 }
 
 internal class Output(val code: Int, val text: String, val errors: String, val truncated: Boolean)
 
 /** Bounded non-PTY channels for explicit read-only probes and separately confirmed controls. */
-internal fun Link.execute(command: String, timeoutMs: Int = 12000, limit: Int = 256 * 1024): Output {
+internal fun Link.execute(
+    command: String,
+    timeoutMs: Int = 12000,
+    limit: Int = 256 * 1024,
+): Output {
     verify()
     val channel = session.openChannel("exec") as ChannelExec
     val stdout = Capture(limit)
@@ -34,13 +43,20 @@ internal fun Link.execute(command: String, timeoutMs: Int = 12000, limit: Int = 
         channel.setCommand(command)
         channel.setOutputStream(stdout)
         channel.setErrStream(stderr)
-        channel.connect(minOf(8000,timeoutMs))
+        channel.connect(minOf(8000, timeoutMs))
         while (!channel.isClosed) {
             verify()
             if (System.nanoTime() >= due) throw IOException("Operation timeout")
             Thread.sleep(40)
         }
         verify()
-        return Output(channel.exitStatus,stdout.text(),stderr.text(),stdout.truncated || stderr.truncated)
-    } finally { channel.disconnect() }
+        return Output(
+            channel.exitStatus,
+            stdout.text(),
+            stderr.text(),
+            stdout.truncated || stderr.truncated,
+        )
+    } finally {
+        channel.disconnect()
+    }
 }

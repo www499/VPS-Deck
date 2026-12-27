@@ -1,4 +1,4 @@
-name: Android debug APK
+name: Android test APK
 on:
   push:
   pull_request:
@@ -26,16 +26,18 @@ jobs:
           (yes || :) | "$sdk" 'platforms;android-36' 'build-tools;36.0.0' platform-tools
           chmod +x gradlew verify.sh
       - name: Assemble, run unit tests and lint, check APK and its signature
-        run: bash verify.sh :app:dependencyInventory
+        run: bash verify.sh
       - name: Prepare download
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk VPS-Deck-debug.apk
-          sha256sum VPS-Deck-debug.apk > SHA256SUMS
+          cp app/build/outputs/apk/trial/app-trial.apk VPS-Deck-trial.apk
+          sha256sum VPS-Deck-trial.apk VPS-Deck-debug.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: VPS-Deck-debug
+          name: VPS-Deck-test
           if-no-files-found: error
           path: |
+            VPS-Deck-trial.apk
             VPS-Deck-debug.apk
             SHA256SUMS
       - uses: actions/upload-artifact@v4

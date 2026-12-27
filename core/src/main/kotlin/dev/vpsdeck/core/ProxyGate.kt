@@ -14,35 +14,49 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Sole transport owner. The Android adapter supplies the *current* default-network identity.
- * An attempt owns its socket before the first blocking operation. Invalidation revokes pending
+ * Sole transport owner. The Android adapter supplies the *current* default-network identity. An
+ * attempt owns its socket before the first blocking operation. Invalidation revokes pending
  * handshakes as well as established sessions. There is no "connect without proxy" branch.
  */
 class ProxyGate(private val network: () -> Long?) {
     private val active = mutableSetOf<Attempt>()
     private var epoch = 0L
 
-    fun begin(): Attempt = synchronized(active) {
-        val id = network() ?: throw ConnectionFailure.Network()
-        Attempt(id, epoch).also { active += it }
-    }
+    fun begin(): Attempt =
+        synchronized(active) {
+            val id = network() ?: throw ConnectionFailure.Network()
+            Attempt(id, epoch).also { active += it }
+        }
+
     fun invalidate() {
-        val old = synchronized(active) { epoch++; active.toList().also { active.clear() } }
+        val old =
+            synchronized(active) {
+                epoch++
+                active.toList().also { active.clear() }
+            }
         old.forEach { it.close() }
     }
+
     fun count(): Int = synchronized(active) { active.size }
 
-    inner class Attempt internal constructor(private val id: Long, private val revision: Long) : Closeable {
+    inner class Attempt internal constructor(private val id: Long, private val revision: Long) :
+        Closeable {
         private val used = AtomicBoolean()
         @Volatile private var socket: Socket? = null
-        @Volatile var cancelled = false
+        @Volatile
+        var cancelled = false
             private set
+
         fun check() {
-            if (cancelled || synchronized(active) { revision != epoch || network() != id || this !in active }) {
+            if (
+                cancelled ||
+                    synchronized(active) { revision != epoch || network() != id || this !in active }
+            ) {
                 close()
                 throw ConnectionFailure.Network()
             }
         }
+
         internal fun tunnel(server: Server, route: Route?, timeoutMs: Int): Socket {
             if (!used.compareAndSet(false, true)) throw ConnectionFailure.Blocked("连接授权不可重复使用")
             try {
@@ -52,8 +66,11 @@ class ProxyGate(private val network: () -> Long?) {
                 route.validate()
                 val target = Address.target(server.host)
                 val proxy = Address.proxy(route)
-                if (server.port == route.port && target.literal != null &&
-                    InetAddress.getByAddress(target.literal) == proxy)
+                if (
+                    server.port == route.port &&
+                        target.literal != null &&
+                        InetAddress.getByAddress(target.literal) == proxy
+                )
                     throw ConnectionFailure.Blocked("代理端点不能与 SSH 目标相同")
                 check()
                 val s = Socket(java.net.Proxy.NO_PROXY)
@@ -64,7 +81,12 @@ class ProxyGate(private val network: () -> Long?) {
                     }
                     socket = s
                 }
-                val deadline = deadlines.schedule({ runCatching { s.close() } }, timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                val deadline =
+                    deadlines.schedule(
+                        { runCatching { s.close() } },
+                        timeoutMs.toLong(),
+                        TimeUnit.MILLISECONDS,
+                    )
                 try {
                     check()
                     s.connect(InetSocketAddress(proxy, route.port), timeoutMs)
@@ -79,7 +101,9 @@ class ProxyGate(private val network: () -> Long?) {
                     check()
                     if (s.isClosed) throw SocketTimeoutException()
                     return s
-                } finally { deadline.cancel(false) }
+                } finally {
+                    deadline.cancel(false)
+                }
             } catch (e: Exception) {
                 val stopped = cancelled
                 close()
@@ -92,23 +116,29 @@ class ProxyGate(private val network: () -> Long?) {
                 }
             }
         }
+
         override fun close() {
-            val owned = synchronized(active) {
-                cancelled = true
-                active.remove(this)
-                socket.also { socket = null }
-            }
+            val owned =
+                synchronized(active) {
+                    cancelled = true
+                    active.remove(this)
+                    socket.also { socket = null }
+                }
             runCatching { owned?.close() }
         }
     }
+
     companion object {
-        internal val deadlines = ScheduledThreadPoolExecutor(1) { r ->
-            Thread(r, "deck-deadlines").apply { isDaemon = true }
-        }.apply { removeOnCancelPolicy = true }
+        internal val deadlines =
+            ScheduledThreadPoolExecutor(1) { r ->
+                    Thread(r, "deck-deadlines").apply { isDaemon = true }
+                }
+                .apply { removeOnCancelPolicy = true }
 
         private fun demand(ok: Boolean, reason: String = "代理响应无效") {
             if (!ok) throw ConnectionFailure.Proxy(reason)
         }
+
         private fun socks(s: Socket, target: Address.Target, port: Int, r: Route) {
             val out = DataOutputStream(s.getOutputStream())
             val input = DataInputStream(s.getInputStream())
@@ -126,9 +156,16 @@ class ProxyGate(private val network: () -> Long?) {
                 out.writeByte(1)
                 field(r.user.toByteArray())
                 val password = r.password.toByteArray()
-                try { field(password) } finally { password.fill(0) }
+                try {
+                    field(password)
+                } finally {
+                    password.fill(0)
+                }
                 out.flush()
-                demand(input.readUnsignedByte() == 1 && input.readUnsignedByte() == 0, "SOCKS5 认证失败")
+                demand(
+                    input.readUnsignedByte() == 1 && input.readUnsignedByte() == 0,
+                    "SOCKS5 认证失败",
+                )
             }
             out.write(byteArrayOf(5, 1, 0))
             val literal = target.literal
@@ -144,14 +181,16 @@ class ProxyGate(private val network: () -> Long?) {
             demand(input.readUnsignedByte() == 5)
             demand(input.readUnsignedByte() == 0, "代理无法建立目标隧道")
             demand(input.readUnsignedByte() == 0)
-            val length = when (input.readUnsignedByte()) {
-                1 -> 4
-                4 -> 16
-                3 -> input.readUnsignedByte().also { demand(it != 0) }
-                else -> throw IOException()
-            }
+            val length =
+                when (input.readUnsignedByte()) {
+                    1 -> 4
+                    4 -> 16
+                    3 -> input.readUnsignedByte().also { demand(it != 0) }
+                    else -> throw IOException()
+                }
             input.readFully(ByteArray(length + 2))
         }
+
         private fun http(s: Socket, target: Address.Target, port: Int, r: Route) {
             val endpoint = target.authority + ":" + port
             val out = s.getOutputStream()
@@ -164,7 +203,9 @@ class ProxyGate(private val network: () -> Long?) {
                     out.write("Proxy-Authorization: Basic ".toByteArray())
                     out.write(blob)
                     out.write("\r\n".toByteArray())
-                } finally { blob.fill(0) }
+                } finally {
+                    blob.fill(0)
+                }
             }
             out.write("\r\n".toByteArray())
             out.flush()
@@ -177,8 +218,10 @@ class ProxyGate(private val network: () -> Long?) {
                 header.append(ch.toChar())
             }
             val status = header.toString().substringBefore("\r\n")
-            demand(Regex("HTTP/1\\.[01] 200(?: [^\\r\\n]*)?").matches(status),
-                if (status.contains(" 407")) "HTTP 代理认证失败" else "CONNECT 隧道被拒绝")
+            demand(
+                Regex("HTTP/1\\.[01] 200(?: [^\\r\\n]*)?").matches(status),
+                if (status.contains(" 407")) "HTTP 代理认证失败" else "CONNECT 隧道被拒绝",
+            )
         }
     }
 }

@@ -55,6 +55,9 @@ class Proxy(socketserver.BaseRequestHandler):
         with guard:
             sockets.add(s)
         try:
+            if kind == 'socks' and (self.server.root / 'deny').exists():
+                (self.server.root / 'refused').touch()
+                return
             if kind == 'timeout':
                 time.sleep(1.6)
                 return
@@ -165,11 +168,11 @@ def check_trace(path,ports):
         if not (port and addr and addr[1] in ('127.0.0.1','::1','::ffff:127.0.0.1') and int(port[1]) in ports):
             raise RuntimeError('Non-proxy connect: '+line)
         seen.add(int(port[1]))
-    print('SYSCALL CHECK: %d IP connect calls; %d distinct approved loopback endpoints; 0 direct, 0 DNS.'%(len(calls),len(seen)))
+    print('SYSCALL CHECK: %d IP-addressed calls; %d distinct approved loopback endpoints; 0 direct, 0 DNS.'%(len(calls),len(seen)))
     assert len(seen) == len(ports), 'Some negative cases did not run'
 
 
-def run(base,tag,duration):
+def run(base,tag,duration,trace):
     servers = []
     ports = {}
     token = (base/'auth').read_bytes()
@@ -182,6 +185,7 @@ def run(base,tag,duration):
         srv.tag=tag
         srv.token=token
         srv.kind=kind
+        srv.root=base
         servers.append(srv)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
     (base/'ports').write_text('\n'.join(k+'='+str(v) for k,v in ports.items()))
@@ -195,8 +199,8 @@ def run(base,tag,duration):
                 shutil.copytree(entry,frozen)
                 entries[idx]=str(frozen)
         cp=os.pathsep.join(entries)
-        trace=Path('core/build/lab.connect')
-        command=['strace','-f','-qq','-e','trace=connect','-o',str(trace),'java','-Xmx256m','-cp',cp,
+        trace.with_suffix('.endpoints').write_text((base/'ports').read_text()+'\n')
+        command=['strace','-f','-qq','-s','0','-e','signal=none','-e','trace=connect,sendto,sendmsg,sendmmsg','-o',str(trace),'java','-Xmx256m','-cp',cp,
                  'dev.vpsdeck.core.LabKt', str(base), str(duration)]
         result=sp.run(command,timeout=duration+180)
         result.check_returncode()
@@ -214,9 +218,10 @@ def run(base,tag,duration):
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--seconds', type=int, default=5)
+    parser.add_argument('--record', type=str, choices=['lab','soak','regression'], default='lab')
     opts=parser.parse_args()
     os.chdir(Path(__file__).resolve().parents[1])
     os.umask(0o077)
     sp.check_call(['./gradlew',':core:labClasspath','--console=plain'])
     with tempfile.TemporaryDirectory(dir='core/build') as d, host(Path(d)) as tag:
-        run(Path(d),tag,opts.seconds)
+        run(Path(d),tag,opts.seconds,Path('core/build')/(opts.record+'.connect'))

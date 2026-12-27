@@ -11,8 +11,17 @@ android {
         applicationId = 'dev.vpsdeck'
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = '0.3.0'
+        versionCode = 4
+        versionName = '0.4.0'
+    }
+    buildTypes {
+        // An installable QA package with debugging disabled. release remains unsigned.
+        trial {
+            initWith release
+            signingConfig signingConfigs.debug
+            debuggable false
+            matchingFallbacks = ['release']
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -52,11 +61,25 @@ tasks.register('dependencyInventory') {
     doLast {
         def destination = file("$rootDir/build/evidence/runtime.tsv")
         destination.parentFile.mkdirs()
-        def modules = configurations.debugRuntimeClasspath.incoming.resolutionResult.allComponents
+        def modules = [configurations.debugRuntimeClasspath,configurations.trialRuntimeClasspath]
+            .collectMany { cfg -> cfg.incoming.resolutionResult.allComponents.toList() }
             .collect { it.moduleVersion }
             .findAll { it != null && it.group && it.version && it.version != 'unspecified' }
             .collect { "${it.group}:${it.name}\t${it.version}" }.unique().sort()
         destination.text = modules.join('\n')+'\n'
-        println("Resolved ${modules.size()} runtime coordinates")
+        def files = configurations.trialRuntimeClasspath.resolvedConfiguration.resolvedArtifacts
+            .findAll { it.moduleVersion.id.group != rootProject.name && it.moduleVersion.id.version != 'unspecified' }
+            .collect { a ->
+                def sha = java.security.MessageDigest.getInstance("SHA-256")
+                a.file.withInputStream { stream ->
+                    byte[] block = new byte[65536]
+                    int count = 0
+                    while((count=stream.read(block)) != -1) { sha.update(block,0,count) }
+                }
+                "${a.moduleVersion.id}\t${a.file.name}\t${sha.digest().encodeHex()}"
+            }.sort()
+        new File(destination.parentFile,'trial-artifacts.tsv').text=files.join('\n')+'\n'
+        println("Resolved ${modules.size()} runtime coordinates, ${files.size()} QA binaries")
     }
 }
+apply from: rootProject.file('qa.gradle')

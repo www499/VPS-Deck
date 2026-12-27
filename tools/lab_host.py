@@ -38,7 +38,7 @@ def image(base):
         for exe in ('sshd','bash','sh','cat','stty','ls','df','uname','who','id','sleep','grep',
                     'head','tail','awk','date','mkdir','mv','rm','cp','chmod','stat','touch','sort',
                     'readlink','printf','tr','wc','cut','sed','uptime','du','top','less','vim.tiny','nano',
-                    'tmux','htop','journalctl','systemctl','clear','tput','timeout','env','dd','find','mktemp'):
+                    'htop','journalctl','systemctl','clear','tput','timeout','env','dd','find','mktemp'):
             binary = shutil.which(exe)
             if binary:
                 paths.add(binary)
@@ -47,9 +47,14 @@ def image(base):
             libs = sp.check_output(['ldd', p], text=True)
             paths.update(re.findall(r'(/[^ \t\n]+) \(0x', libs))
         paths.update(['/etc/os-release','/usr/lib/locale/C.utf8','/usr/share/terminfo/x/xterm-256color'])
+        if shutil.which("tmux"):
+            for item in ("/usr/share/terminfo/t/tmux","/usr/share/terminfo/t/tmux-256color","/usr/share/terminfo/s/screen"):
+                if Path(item).exists(): paths.add(item)
+            libs = sp.check_output(['ldd',shutil.which("tmux")],text=True)
+            paths.update(re.findall(r'(/[^ \t\n]+) \(0x',libs))
         for path in sorted(paths):
             t.add(path, arcname=path.lstrip('/'))
-        for dest, src in [('bin/sh','sh'), ('bin/bash','bash'), ('usr/bin/vim','vim.tiny')]:
+        for dest, src in [('bin/sh','sh'), ('bin/bash','bash'), ('usr/bin/vim','vim.tiny'),('usr/bin/tmux','tmux')]:
             if shutil.which(src):
                 t.add(shutil.which(src), arcname=dest)
         for d in ('run/sshd','home/deck','var/empty','var/log','etc/ssh','tmp'):
