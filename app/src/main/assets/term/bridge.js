@@ -6,14 +6,12 @@
     cursorBlink:true, cursorStyle:'block', scrollback:4000,
     allowProposedApi:false, allowTransparency:false,
     scrollOnUserInput:true, drawBoldTextInBrightColors:true,
-    linkHandler:{activate(){},allowNonHttpProtocols:false},
-    theme:{background:'#080d11', foreground:'#d9e5eb',cursor:'#83dfd2',
-      selectionBackground:'#325466',black:'#141b20',red:'#ef8284',green:'#96d6a3',
-      yellow:'#ecc37a',blue:'#77bff6',magenta:'#caabf0',cyan:'#72d3d1',white:'#dce5ed',
-      brightBlack:'#798993',brightRed:'#ff9997',brightGreen:'#ace7a5',brightYellow:'#ffd791',
-      brightBlue:'#91c9fb',brightMagenta:'#d3b7ff',brightCyan:'#8be8de',brightWhite:'#ffffff'}
+    linkHandler:{activate(){},allowNonHttpProtocols:false}
   });
   const host = document.getElementById('term');
+  host.style.visibility='hidden';
+  const reveal=()=>host.style.visibility='visible';
+  setTimeout(reveal,250);
   term.open(host);
   // No clipboard, title, window actions, bells, or navigation from server output.
   [0,1,2,8,52].forEach(id=>term.parser.registerOscHandler(id,()=>true));
@@ -60,8 +58,19 @@
           requestAnimationFrame(fit);
           break;
         case 'theme':
-          document.body.style.background=m.data;
-          term.options.theme={...term.options.theme,background:m.data};
+          if(typeof m.data==='string'){
+            document.documentElement.style.background=m.data;
+            document.body.style.background=m.data;
+            host.style.background=m.data;
+            term.options.theme={...term.options.theme,background:m.data};
+          }else if(m.data && typeof m.data==='object'){
+            document.documentElement.style.background=m.data.background;
+            document.body.style.background=m.data.background;
+            host.style.background=m.data.background;
+            term.options.theme=m.data;
+          }
+          reveal();
+          requestAnimationFrame(fit);
           break;
         case 'scroll':term.scrollLines(m.data);break;
         case 'bottom':term.scrollToBottom();break;

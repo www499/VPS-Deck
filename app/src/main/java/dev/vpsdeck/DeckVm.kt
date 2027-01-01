@@ -112,6 +112,102 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
     var editor by mutableStateOf<Any?>(null)
     var fileNavigationBlock by mutableStateOf<String?>(null)
 
+    var panelServerId by mutableStateOf<String?>(null)
+        private set
+    var panelTrust by mutableStateOf<Pair<Server, ConnectionFailure.Trust>?>(null)
+        private set
+    var panelError by mutableStateOf<String?>(null)
+        private set
+    var panelEntry by mutableStateOf<String?>(null)
+        private set
+    private var panelBridge: PanelBridge? = null
+    private var releasePanelView: (() -> Unit)? = null
+
+    fun openPanel(s: Server) {
+        val current = catalog?.servers?.singleOrNull { it.id == s.id } ?: return
+        closePanel()
+        if (!current.panelEnabled) {
+            editor = current
+            return
+        }
+        panelServerId = current.id
+        val route = catalog?.routes?.singleOrNull { it.id == current.routeId }
+        if (route == null) {
+            panelError = "尚未关联有效代理"
+            return
+        }
+        lateinit var bridge: PanelBridge
+        fun fail(message: String, trust: ConnectionFailure.Trust? = null) {
+            viewModelScope.launch {
+                if (panelBridge !== bridge) return@launch
+                releasePanel()
+                panelError = message
+                if (trust != null) panelTrust = current to trust
+            }
+        }
+        bridge = PanelBridge(
+            deck.gate, current, route,
+            onTrustIssue = { fail("面板证书未通过核验", it) },
+            onError = { fail(it) },
+        )
+        panelBridge = bridge
+        viewModelScope.launch {
+            try {
+                val entry = withContext(Dispatchers.IO) { bridge.start() }
+                if (panelBridge === bridge) panelEntry = entry
+            } catch (e: CancellationException) {
+                bridge.close()
+                throw e
+            } catch (_: Exception) {
+                fail("无法启动面板，请检查代理与面板配置")
+            }
+        }
+    }
+
+    fun attachPanel(entry: String, release: () -> Unit): Boolean {
+        if (panelEntry != entry) return false
+        releasePanelView = release
+        return true
+    }
+
+    fun panelFailed(entry: String) {
+        if (panelEntry != entry) return
+        releasePanel()
+        panelError = "面板加载失败，请重新连接"
+    }
+
+    private fun releasePanel() {
+        panelBridge?.close()
+        panelBridge = null
+        panelEntry = null
+        releasePanelView?.invoke()
+        releasePanelView = null
+    }
+
+    fun closePanel() {
+        releasePanel()
+        panelServerId = null
+        panelTrust = null
+        panelError = null
+    }
+
+    fun trustPanelCert(s: Server, observed: String) {
+        val (pending, issue) = panelTrust ?: return
+        val current = catalog?.servers?.singleOrNull { it.id == s.id } ?: return
+        if (busy || current != pending || s != current || panelServerId != s.id ||
+            !current.panelHttps || current.panelCertPin.isNotEmpty() || issue.changed ||
+            issue.observed != observed
+        ) return
+        val pinned = current.copy(panelCertPin = observed)
+        pinned.validate()
+        // A certificate confirmation must not disconnect unrelated terminal sessions.
+        change({ old ->
+            old.copy(servers = old.servers.map { if (it.id == s.id) pinned else it })
+        }) {
+            if (panelTrust?.second === issue) openPanel(pinned)
+        }
+    }
+
     fun canNavigate(): Boolean {
         val reason = fileNavigationBlock ?: return true
         notice(reason)
@@ -202,6 +298,7 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
     }
 
     fun lock() {
+        closePanel()
         generation++
         fileNavigationBlock = null
         testTicket?.close()
@@ -276,6 +373,7 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
     }
 
     private fun drop(ids: Set<String>) {
+        if (panelServerId in ids) closePanel()
         tabs.filter { it.serverId in ids }.forEach { closeTab(it) }
         ids.forEach { tests.remove(it) }
         if (testing in ids) cancelTest()
@@ -284,6 +382,7 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
 
     fun saveServer(s: Server, after: () -> Unit = {}) {
         s.validate()
+        if (panelServerId == s.id) closePanel()
         change({ old ->
             val others =
                 old.servers
@@ -297,11 +396,13 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteServer(s: Server) =
+    fun deleteServer(s: Server) {
+        if (panelServerId == s.id) closePanel()
         change({ it.copy(servers = it.servers - s) }) {
             drop(setOf(s.id))
             editor = null
         }
+    }
 
     fun favorite(s: Server) =
         change({
@@ -313,6 +414,8 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
 
     fun saveRoute(r: Route) {
         r.validate()
+        if (catalog?.servers?.any { it.id == panelServerId && it.routeId == r.id } == true)
+            closePanel()
         change({ c -> c.copy(routes = c.routes.filterNot { it.id == r.id } + r) }) {
             drop(catalog!!.servers.filter { it.routeId == r.id }.map { it.id }.toSet())
             editor = null

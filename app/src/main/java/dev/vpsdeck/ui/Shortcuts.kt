@@ -24,7 +24,10 @@ fun ShortcutList(vm: DeckVm, run: ((String) -> Unit)? = null) {
                     Text(shortcut.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         shortcut.command,
-                        color = Muted,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                            .background(DeckColors.surfaceSubtle, ControlShape)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = DeckColors.ink,
                         fontFamily = Mono,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -38,10 +41,10 @@ fun ShortcutList(vm: DeckVm, run: ((String) -> Unit)? = null) {
                     TextButton(onClick = { execute = shortcut }) { Text("执行") }
                 }
             }
-            HorizontalDivider(color = Hair)
+            HorizontalDivider(color = DeckColors.hair)
         }
         TextButton(onClick = { editor = -1 }) {
-            Mark(Glyph.Add, Accent, 18)
+            Mark(Glyph.Add, DeckColors.accent, 18)
             Text("  新建快捷命令")
         }
     }
@@ -106,8 +109,12 @@ fun ShortcutList(vm: DeckVm, run: ((String) -> Unit)? = null) {
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Hint("确认当前终端位于预期的 Shell 提示符，命令会原样发送。", Amber)
-                    Text(item.command, fontFamily = Mono)
+                    Hint("确认当前终端位于预期的 Shell 提示符，命令会原样发送。", DeckColors.amber)
+                    Text(
+                        item.command,
+                        Modifier.fillMaxWidth().background(DeckColors.surfaceSubtle, ControlShape).padding(12.dp),
+                        fontFamily = Mono,
+                    )
                 }
             },
             confirmButton = {

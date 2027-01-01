@@ -8,10 +8,15 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.*
 
 /**
  * Sole transport owner. The Android adapter supplies the *current* default-network identity. An
@@ -21,6 +26,34 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ProxyGate(private val network: () -> Long?) {
     private val active = mutableSetOf<Attempt>()
     private var epoch = 0L
+    private val listeners = mutableSetOf<() -> Unit>()
+    private val systemTrust by lazy {
+        TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
+            .apply { init(null as KeyStore?) }
+            .trustManagers.filterIsInstance<X509ExtendedTrustManager>().single()
+    }
+
+    // Bind the loopback listener to one generation, including idle time between requests.
+    internal inner class Registration(private val revoke: () -> Unit) : Closeable {
+        private val networkId = synchronized(active) {
+            listeners += revoke
+            network()
+        }
+
+        fun acquire(): Attempt = synchronized(active) {
+            if (revoke !in listeners || networkId == null) throw ConnectionFailure.Network()
+            begin().also {
+                if (it.networkId != networkId) {
+                    it.close()
+                    throw ConnectionFailure.Network()
+                }
+            }
+        }
+
+        override fun close() {
+            synchronized(active) { listeners.remove(revoke) }
+        }
+    }
 
     fun begin(): Attempt =
         synchronized(active) {
@@ -32,14 +65,18 @@ class ProxyGate(private val network: () -> Long?) {
         val old =
             synchronized(active) {
                 epoch++
-                active.toList().also { active.clear() }
+                (active.toList() to listeners.toList()).also {
+                    active.clear()
+                    listeners.clear()
+                }
             }
-        old.forEach { it.close() }
+        old.first.forEach { it.close() }
+        old.second.forEach { it() }
     }
 
     fun count(): Int = synchronized(active) { active.size }
 
-    inner class Attempt internal constructor(private val id: Long, private val revision: Long) :
+    inner class Attempt internal constructor(internal val networkId: Long, private val revision: Long) :
         Closeable {
         private val used = AtomicBoolean()
         @Volatile private var socket: Socket? = null
@@ -50,7 +87,7 @@ class ProxyGate(private val network: () -> Long?) {
         fun check() {
             if (
                 cancelled ||
-                    synchronized(active) { revision != epoch || network() != id || this !in active }
+                    synchronized(active) { revision != epoch || network() != networkId || this !in active }
             ) {
                 close()
                 throw ConnectionFailure.Network()
@@ -58,20 +95,36 @@ class ProxyGate(private val network: () -> Long?) {
         }
 
         internal fun tunnel(server: Server, route: Route?, timeoutMs: Int): Socket {
+            try {
+                server.validate()
+            } catch (e: IllegalArgumentException) {
+                close()
+                throw ConnectionFailure.Blocked(e.message ?: "配置不完整")
+            }
+            return tunnelEndpoint(server.host, server.port, route, timeoutMs, server.routeId)
+        }
+
+        internal fun tunnelEndpoint(
+            host: String,
+            port: Int,
+            route: Route?,
+            timeoutMs: Int,
+            expectedRouteId: String? = null,
+        ): Socket {
             if (!used.compareAndSet(false, true)) throw ConnectionFailure.Blocked("连接授权不可重复使用")
             try {
-                if (route == null || route.id != server.routeId)
+                if (route == null || (expectedRouteId != null && route.id != expectedRouteId))
                     throw ConnectionFailure.Blocked("尚未关联有效代理")
-                server.validate()
                 route.validate()
-                val target = Address.target(server.host)
+                require(port in 1..65535 && timeoutMs > 0) { "端口或超时无效" }
+                val target = Address.target(host)
                 val proxy = Address.proxy(route)
                 if (
-                    server.port == route.port &&
+                    port == route.port &&
                         target.literal != null &&
                         InetAddress.getByAddress(target.literal) == proxy
                 )
-                    throw ConnectionFailure.Blocked("代理端点不能与 SSH 目标相同")
+                    throw ConnectionFailure.Blocked("代理端点不能与目标相同")
                 check()
                 val s = Socket(java.net.Proxy.NO_PROXY)
                 synchronized(active) {
@@ -94,8 +147,8 @@ class ProxyGate(private val network: () -> Long?) {
                     s.tcpNoDelay = true
                     check()
                     when (route.mode) {
-                        Mode.SOCKS5 -> socks(s, target, server.port, route)
-                        Mode.CONNECT -> http(s, target, server.port, route)
+                        Mode.SOCKS5 -> socks(s, target, port, route)
+                        Mode.CONNECT -> http(s, target, port, route)
                         Mode.VPN -> throw ConnectionFailure.Blocked(Route.VPN_REASON)
                     }
                     check()
@@ -114,6 +167,50 @@ class ProxyGate(private val network: () -> Long?) {
                     e is SocketTimeoutException -> ConnectionFailure.Proxy("代理连接超时")
                     else -> ConnectionFailure.Proxy("代理未响应或隧道被关闭")
                 }
+            }
+        }
+
+        internal fun tunnelTls(
+            host: String,
+            port: Int,
+            route: Route?,
+            timeoutMs: Int,
+            pinnedCertSha256: String,
+            expectedRouteId: String? = null,
+        ): Socket {
+            val raw = tunnelEndpoint(host, port, route, timeoutMs, expectedRouteId)
+            val deadline = deadlines.schedule(
+                { runCatching { raw.close() } }, timeoutMs.toLong(), TimeUnit.MILLISECONDS,
+            )
+            var verifier: PanelTrust? = null
+            try {
+                check()
+                val target = Address.target(host)
+                val peer = target.ascii.trimEnd('.')
+                val trust = PanelTrust(pinnedCertSha256) { systemTrust }
+                verifier = trust
+                val context = SSLContext.getInstance("TLS")
+                context.init(null, arrayOf(trust), null)
+                // Layer TLS on the already-connected socket. Keep raw registered for hard cancellation.
+                val tls = context.socketFactory.createSocket(raw, peer, port, true) as SSLSocket
+                tls.enabledProtocols =
+                    tls.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
+                tls.sslParameters = tls.sslParameters.apply {
+                    if (target.literal == null) serverNames = listOf(SNIHostName(peer))
+                    if (pinnedCertSha256.isEmpty()) endpointIdentificationAlgorithm = "HTTPS"
+                }
+                tls.soTimeout = timeoutMs
+                tls.startHandshake()
+                check()
+                if (!trust.verified || raw.isClosed) throw CertificateException()
+                return tls
+            } catch (e: Exception) {
+                val stopped = cancelled
+                close()
+                if (stopped) throw ConnectionFailure.Network()
+                throw verifier?.issue ?: ConnectionFailure.Proxy("面板 TLS 握手失败")
+            } finally {
+                deadline.cancel(false)
             }
         }
 
@@ -224,4 +321,56 @@ class ProxyGate(private val network: () -> Long?) {
             )
         }
     }
+}
+
+/** A pin replaces system trust for this endpoint only. Never retry a failed handshake unverified. */
+private class PanelTrust(
+    private val pin: String,
+    private val system: () -> X509ExtendedTrustManager,
+) : X509ExtendedTrustManager() {
+    var issue: ConnectionFailure.Trust? = null
+        private set
+    var verified = false
+        private set
+
+    private fun verify(chain: Array<X509Certificate>, systemCheck: (X509ExtendedTrustManager) -> Unit) {
+        val leaf = chain.firstOrNull() ?: throw CertificateException()
+        val observed = "SHA256:" + Base64.getEncoder().withoutPadding()
+            .encodeToString(MessageDigest.getInstance("SHA-256").digest(leaf.encoded))
+        if (pin.isNotEmpty()) {
+            if (pin != observed) {
+                issue = ConnectionFailure.Trust(observed, true)
+                throw CertificateException()
+            }
+        } else {
+            try {
+                systemCheck(system())
+            } catch (e: CertificateException) {
+                issue = ConnectionFailure.Trust(observed, false)
+                throw e
+            }
+        }
+        verified = true
+    }
+
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, socket: Socket) =
+        verify(chain) { it.checkServerTrusted(chain, authType, socket) }
+
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, engine: SSLEngine) =
+        verify(chain) { it.checkServerTrusted(chain, authType, engine) }
+
+    // A provider without peer context cannot establish HTTPS hostname identity.
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) =
+        verify(chain) { throw CertificateException() }
+
+    override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String): Unit =
+        throw CertificateException()
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String, socket: Socket) =
+        checkClientTrusted(chain, authType)
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String, engine: SSLEngine) =
+        checkClientTrusted(chain, authType)
 }

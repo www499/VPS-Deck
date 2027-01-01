@@ -2,6 +2,7 @@ package dev.vpsdeck.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -18,54 +19,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import dev.vpsdeck.core.*
 
-val Accent = Color(0xff81d9cf)
-val Amber = Color(0xffe9bd77)
-val Danger = Color(0xffff9295)
-val Muted = Color(0xff9baeb7)
-val Ink = Color(0xffe5eef2)
-val Sky = Color(0xff86c1ee)
-val Hair = Color(0xff29353d)
 val Mono = FontFamily.Monospace
-val Curve = RoundedCornerShape(12.dp)
-
-@Composable
-fun DeckTheme(oled: Boolean, body: @Composable () -> Unit) {
-    val scheme =
-        darkColorScheme(
-            primary = Accent,
-            onPrimary = Color(0xff042e2c),
-            secondary = Sky,
-            onSecondary = Color(0xff062b43),
-            primaryContainer = Color(0xff143b3b),
-            onPrimaryContainer = Accent,
-            secondaryContainer = Color(0xff203943),
-            onSecondaryContainer = Color(0xffbdeeff),
-            surface = if (oled) Color(0xff090c0e) else Color(0xff151d23),
-            background = if (oled) Color.Black else Color(0xff0c1115),
-            onSurface = Ink,
-            onBackground = Ink,
-            onSurfaceVariant = Muted,
-            outline = Color(0xff486069),
-            outlineVariant = Hair,
-            surfaceVariant = Color(0xff1d282e),
-            surfaceContainer = Color(0xff162229),
-            surfaceContainerHigh = Color(0xff1c2931),
-            surfaceContainerHighest = Color(0xff24343c),
-            error = Danger,
-            onError = Color(0xff380609),
-        )
-    MaterialTheme(
-        colorScheme = scheme,
-        shapes =
-            Shapes(
-                small = RoundedCornerShape(8.dp),
-                medium = Curve,
-                large = RoundedCornerShape(16.dp),
-                extraLarge = RoundedCornerShape(18.dp),
-            ),
-        content = body,
-    )
-}
+val Curve = RoundedCornerShape(16.dp)
+val ControlShape = RoundedCornerShape(12.dp)
 
 enum class Glyph(val d: String) {
     Server(
@@ -139,7 +95,7 @@ fun Mark(
 }
 
 @Composable
-fun Action(g: Glyph, label: String, color: Color = Muted, run: () -> Unit) {
+fun Action(g: Glyph, label: String, color: Color = DeckColors.muted, run: () -> Unit) {
     IconButton(onClick = run, modifier = Modifier.semantics { contentDescription = label }) {
         Mark(g, color)
     }
@@ -157,7 +113,7 @@ fun Heading(
             .heightIn(min = 60.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (back != null) Action(Glyph.Back, "返回", Ink, back)
+        if (back != null) Action(Glyph.Back, "返回", DeckColors.ink, back)
         Text(
             title,
             Modifier.weight(1f),
@@ -171,13 +127,17 @@ fun Heading(
 }
 
 @Composable
-fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun Panel(
+    modifier: Modifier = Modifier,
+    accentBorder: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier
             .fillMaxWidth()
             .clip(Curve)
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, Hair, Curve)
+            .background(DeckColors.surface)
+            .border(1.dp, if (accentBorder) DeckColors.accent else DeckColors.hair, Curve)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content,
@@ -185,19 +145,20 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-fun Hint(value: String, color: Color = Muted, modifier: Modifier = Modifier) {
-    Text(value, modifier, fontSize = 13.sp, lineHeight = 20.sp, color = color)
+fun Hint(value: String, color: Color = DeckColors.muted, modifier: Modifier = Modifier) {
+    Text(value, modifier, fontSize = 13.sp, lineHeight = 20.sp, color = DeckColors.label(color))
 }
 
 @Composable
 fun Section(title: String) {
-    Text(
-        title,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = Accent,
-        modifier = Modifier.padding(top = 6.dp),
-    )
+    Row(
+        Modifier.padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(3.dp, 13.dp).background(DeckColors.accent, CircleShape))
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = DeckColors.ink)
+    }
 }
 
 @Composable
@@ -210,8 +171,12 @@ fun Primary(
     Button(
         onClick = run,
         enabled = enabled,
-        shape = RoundedCornerShape(9.dp),
-        modifier = modifier.heightIn(min = 46.dp),
+        shape = ControlShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = DeckColors.accent,
+            contentColor = DeckColors.onAccent,
+        ),
+        modifier = modifier.heightIn(min = 48.dp),
     ) {
         Text(title, fontWeight = FontWeight.SemiBold)
     }
@@ -223,11 +188,13 @@ fun Pick(label: String, chosen: Boolean, onClick: () -> Unit) {
         selected = chosen,
         onClick = onClick,
         label = { Text(label) },
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
         colors =
             FilterChipDefaults.filterChipColors(
-                selectedContainerColor = Color(0xff183c3d),
-                selectedLabelColor = Accent,
+                containerColor = DeckColors.surfaceSubtle,
+                labelColor = DeckColors.ink,
+                selectedContainerColor = DeckColors.accentContainer,
+                selectedLabelColor = DeckColors.onAccentContainer,
             ),
     )
 }
@@ -245,14 +212,15 @@ fun ScrollRow(content: @Composable RowScope.() -> Unit) {
 @Composable
 fun Toggle(title: String, on: Boolean, note: String? = null, change: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = change),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(title, fontSize = 15.sp)
             if (note != null) Hint(note)
         }
-        Switch(checked = on, onCheckedChange = change)
+        Switch(checked = on, onCheckedChange = null)
     }
 }
 
@@ -272,13 +240,13 @@ fun Field(
         onValueChange = update,
         label = { Text(label) },
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(9.dp),
+        shape = ControlShape,
         singleLine = lines == 1,
         minLines = lines,
         maxLines = if (lines == 1) 1 else 8,
         visualTransformation =
             if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder, color = Muted) },
+        placeholder = { if (placeholder.isNotEmpty()) Text(placeholder, color = DeckColors.mutedText) },
         keyboardOptions =
             KeyboardOptions(
                 autoCorrectEnabled = false,
@@ -306,7 +274,7 @@ fun Verify(
         title = { Text(title) },
         text = { Text(detail) },
         confirmButton = {
-            TextButton(onClick = ok) { Text(confirm, color = if (danger) Danger else Accent) }
+            TextButton(onClick = ok) { Text(confirm, color = if (danger) DeckColors.danger else DeckColors.accent) }
         },
         dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
     )
@@ -316,19 +284,44 @@ fun Verify(
 fun Status(state: ConnectionState) {
     val color =
         when (state.phase) {
-            Phase.ONLINE -> Accent
+            Phase.ONLINE -> DeckColors.success
             Phase.CLOSED,
-            Phase.OFFLINE -> Muted
+            Phase.OFFLINE -> DeckColors.muted
             Phase.BLOCKED,
-            Phase.PROXY_ERROR -> Danger
-            Phase.TUNNEL -> Sky
-            else -> Amber
+            Phase.PROXY_ERROR -> DeckColors.danger
+            Phase.TUNNEL -> DeckColors.secondary
+            else -> DeckColors.amber
         }
+    TagBadge(state.phase.title, color, dot = true)
+}
+
+@Composable
+fun TagBadge(text: String, color: Color, dot: Boolean = false) {
     Row(
+        Modifier.background(color.copy(alpha = .14f), CircleShape)
+            .border(1.dp, color.copy(alpha = .30f), CircleShape)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Box(Modifier.size(7.dp).background(color, CircleShape))
-        Text(state.phase.title, fontSize = 12.sp, color = color, maxLines = 1)
+        if (dot) Box(Modifier.size(6.dp).background(color, CircleShape))
+        Text(
+            text,
+            color = DeckColors.label(color),
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+fun IconBadge(glyph: Glyph, color: Color) {
+    Box(
+        Modifier.size(34.dp).background(color.copy(alpha = .14f), RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Mark(glyph, color, 19)
     }
 }

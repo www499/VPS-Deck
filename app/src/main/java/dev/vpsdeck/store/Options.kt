@@ -3,6 +3,7 @@ package dev.vpsdeck.store
 import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import dev.vpsdeck.ui.DeckThemeId
 import kotlinx.coroutines.flow.map
 
 private val Context.optionsStore by preferencesDataStore("appearance")
@@ -14,6 +15,7 @@ data class Options(
     val refresh: Int = 5,
     val auto: Boolean = true,
     val keepAwake: Boolean = false,
+    val theme: String = DeckThemeId.TOKYO_NIGHT.id,
 )
 
 class OptionStore(context: Context) {
@@ -24,6 +26,7 @@ class OptionStore(context: Context) {
     private val poll = intPreferencesKey("refresh")
     private val start = booleanPreferencesKey("auto")
     private val awake = booleanPreferencesKey("awake")
+    private val themeKey = stringPreferencesKey("theme")
     val values =
         storage.data.map { p ->
             Options(
@@ -33,6 +36,7 @@ class OptionStore(context: Context) {
                 (p[poll] ?: 5).coerceIn(2, 60),
                 p[start] ?: true,
                 p[awake] ?: false,
+                DeckThemeId.fromId(p[themeKey]).id,
             )
         }
 
@@ -44,6 +48,7 @@ class OptionStore(context: Context) {
             it[poll] = value.refresh
             it[start] = value.auto
             it[awake] = value.keepAwake
+            it[themeKey] = DeckThemeId.fromId(value.theme).id
         }
     }
 }

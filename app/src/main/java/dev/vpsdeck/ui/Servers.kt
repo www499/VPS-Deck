@@ -55,12 +55,12 @@ fun Servers(vm: DeckVm) {
                                 vm.sorting = i
                                 sort = false
                             },
-                            trailingIcon = { if (vm.sorting == i) Mark(Glyph.Check, Accent, 17) },
+                            trailingIcon = { if (vm.sorting == i) Mark(Glyph.Check, DeckColors.accent, 17) },
                         )
                     }
                 }
             }
-            Action(Glyph.Add, "添加", Accent) {
+            Action(Glyph.Add, "添加", DeckColors.accent) {
                 vm.editor = data.routes.firstOrNull()?.let { Server(routeId = it.id) } ?: Route()
             }
         }
@@ -78,15 +78,17 @@ fun Servers(vm: DeckVm) {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("搜索名称、主机、用户或备注", fontSize = 14.sp) },
-                        leadingIcon = { Mark(Glyph.Search, Muted, 18) },
+                        leadingIcon = { Mark(Glyph.Search, DeckColors.muted, 18) },
                         shape = Curve,
                         trailingIcon = {
                             if (query.isNotEmpty()) Action(Glyph.Close, "清空") { query = "" }
                         },
                         colors =
                             OutlinedTextFieldDefaults.colors(
-                                unfocusedBorderColor = Hair,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedBorderColor = DeckColors.hair,
+                                unfocusedContainerColor = DeckColors.surfaceSubtle,
+                                focusedContainerColor = DeckColors.surfaceSubtle,
+                                focusedBorderColor = DeckColors.accent,
                             ),
                     )
                     ScrollRow {
@@ -121,7 +123,7 @@ fun ExitNotice() {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Mark(Glyph.Shield, Amber, 17)
+        Mark(Glyph.Shield, DeckColors.amber, 17)
         Hint(EXIT_NOTE)
     }
 }
@@ -135,7 +137,7 @@ private fun GettingStarted(vm: DeckVm) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Mark(Glyph.Layers, Accent, 28)
+            Mark(Glyph.Layers, DeckColors.accent, 28)
             Text("VPS Deck", fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
         }
         Panel {
@@ -148,22 +150,29 @@ private fun GettingStarted(vm: DeckVm) {
                 if (first) "只通过指定代理建立 SSH 隧道。没有可用代理时，所有连接都会被阻止。"
                 else "已配置 " + routes.first().name + "。保存服务器后，首次连接需要核对 SSH 指纹。"
             )
-            HorizontalDivider(color = Hair)
+            HorizontalDivider(color = DeckColors.hair)
             listOf("设置代理", "添加服务器", "核对指纹并登录").forEachIndexed { i, t ->
                 val active = i == if (first) 0 else 1
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (i == 0 && !first) Mark(Glyph.Check, Accent, 18)
-                    else
-                        Text(
-                            "0" + (i + 1),
+                    Box(
+                        Modifier.size(28.dp).background(
+                            if (active) DeckColors.accentContainer else DeckColors.surfaceSubtle,
+                            CircleShape,
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (i == 0 && !first) Mark(Glyph.Check, DeckColors.success, 16)
+                        else Text(
+                            (i + 1).toString(),
                             fontFamily = Mono,
-                            color = if (active) Accent else Muted,
-                            fontSize = 14.sp,
+                            color = if (active) DeckColors.onAccentContainer else DeckColors.muted,
+                            fontSize = 13.sp,
                         )
-                    Text(t, color = if (active) Ink else Muted)
+                    }
+                    Text(t, color = if (active) DeckColors.ink else DeckColors.mutedText)
                 }
             }
             Primary(if (first) "配置 SOCKS5 或 HTTP 代理" else "添加服务器", Modifier.fillMaxWidth()) {
@@ -196,9 +205,18 @@ private fun ServerCard(vm: DeckVm, s: Server) {
             vm.page = Page.TERMINAL
         } else vm.connect(s)
     }
-    Panel(Modifier.clip(Curve).clickable { open() }) {
+    Panel(Modifier.clip(Curve).clickable { open() }, accentBorder = online >= 0) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Box(
+                Modifier.size(40.dp).background(
+                    if (online >= 0) DeckColors.success.copy(.14f) else DeckColors.surfaceSubtle,
+                    CircleShape,
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Mark(Glyph.Server, if (online >= 0) DeckColors.success else DeckColors.muted, 21)
+            }
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Text(
                     s.name,
                     fontSize = 18.sp,
@@ -209,14 +227,14 @@ private fun ServerCard(vm: DeckVm, s: Server) {
                 Text(
                     s.user + "@" + s.host + ":" + s.port,
                     fontSize = 13.sp,
-                    color = Muted,
+                    color = DeckColors.mutedText,
                     fontFamily = Mono,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             IconButton(onClick = { vm.favorite(s) }) {
-                Mark(Glyph.Star, if (s.favorite) Amber else Muted, 19, s.favorite)
+                Mark(Glyph.Star, if (s.favorite) DeckColors.amber else DeckColors.muted, 19, s.favorite)
             }
             Box {
                 Action(Glyph.More, "服务器操作") { menu = true }
@@ -236,6 +254,13 @@ private fun ServerCard(vm: DeckVm, s: Server) {
                         },
                     )
                     DropdownMenuItem(
+                        text = { Text(if (s.panelEnabled) "S-UI 面板" else "配置 S-UI 面板") },
+                        onClick = {
+                            menu = false
+                            vm.openPanel(s)
+                        },
+                    )
+                    DropdownMenuItem(
                         text = { Text("编辑配置") },
                         onClick = {
                             menu = false
@@ -243,7 +268,7 @@ private fun ServerCard(vm: DeckVm, s: Server) {
                         },
                     )
                     DropdownMenuItem(
-                        text = { Text("删除服务器", color = Danger) },
+                        text = { Text("删除服务器", color = DeckColors.danger) },
                         onClick = {
                             menu = false
                             remove = true
@@ -252,55 +277,68 @@ private fun ServerCard(vm: DeckVm, s: Server) {
                 }
             }
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        ScrollRow {
             Status(state)
-            state.latency?.let { Hint("隧道 $it ms", Sky) }
-            Spacer(Modifier.weight(1f))
-            if (s.auto) Hint("默认", Accent)
-            if (s.group.isNotBlank())
-                Text(
-                    s.group,
-                    Modifier.widthIn(max = 86.dp),
-                    color = Muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    fontSize = 12.sp,
-                )
+            state.latency?.let { TagBadge("隧道 $it ms", DeckColors.secondary) }
+            if (s.auto) TagBadge("默认", DeckColors.accent)
+            if (s.group.isNotBlank()) TagBadge(s.group, DeckColors.muted)
         }
         if (online >= 0)
             vm.metrics[s.id]?.lastOrNull()?.let { metric ->
-                ScrollRow {
-                    Hint("CPU " + pct(metric.cpu))
-                    Hint("内存 " + pct(metric.memoryPercent()))
-                    Hint("↓ " + speed(metric.down))
+                Row(
+                    Modifier.fillMaxWidth().background(DeckColors.surfaceSubtle, ControlShape)
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MiniStat("CPU", pct(metric.cpu))
+                    MiniStat("内存", pct(metric.memoryPercent()))
+                    MiniStat("↓", speed(metric.down))
                 }
             }
         if (state.note.isNotBlank())
-            Hint(state.note, if (state.phase == Phase.BLOCKED) Danger else Muted)
-        HorizontalDivider(color = Hair)
+            Hint(state.note, if (state.phase == Phase.BLOCKED) DeckColors.danger else DeckColors.muted)
+        HorizontalDivider(color = DeckColors.hair)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Mark(Glyph.Route, Accent, 16)
+            Mark(Glyph.Route, DeckColors.accent, 16)
             Text(
                 route?.let { it.mode.title + " · " + it.name } ?: "未配置代理",
                 Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = Muted,
+                color = DeckColors.mutedText,
                 fontSize = 13.sp,
             )
-            Text(
-                if (active == null) "连接" else "终端 " + tabs.size,
-                fontSize = 14.sp,
-                color = Accent,
-                fontWeight = FontWeight.Medium,
-            )
-            Mark(Glyph.Next, Accent, 15)
+            if (s.panelEnabled) {
+                val tint = DeckColors.onSecondaryContainer
+                Row(
+                    Modifier.clip(CircleShape)
+                        .background(DeckColors.secondaryContainer)
+                        .clickable { vm.openPanel(s) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Mark(Glyph.Layers, tint, 16)
+                    Text("S-UI", color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Row(
+                Modifier.background(DeckColors.accentContainer, CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    if (active == null) "连接" else "终端 " + tabs.size,
+                    fontSize = 14.sp,
+                    color = DeckColors.onAccentContainer,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Mark(Glyph.Next, DeckColors.onAccentContainer, 14)
+            }
         }
     }
     if (remove)
@@ -308,4 +346,12 @@ private fun ServerCard(vm: DeckVm, s: Server) {
             remove = false
             vm.deleteServer(s)
         }
+}
+
+@Composable
+private fun RowScope.MiniStat(label: String, value: String) {
+    Column(Modifier.weight(1f)) {
+        Hint(label)
+        Text(value, fontFamily = Mono, fontSize = 13.sp, lineHeight = 17.sp)
+    }
 }

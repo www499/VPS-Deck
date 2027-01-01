@@ -60,7 +60,7 @@ fun ColumnScope.ManagementList(
     ) {
         Field(if (docker) "搜索容器或镜像" else "搜索服务或描述", filter) { filter = it }
         Hint((if (docker) "本机 Docker 套接字" else "systemd 系统服务") + " · " + server.user + " · 不自动提权")
-        if (error.isNotEmpty()) Hint(error, Danger)
+        if (error.isNotEmpty()) Hint(error, DeckColors.danger)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
     val results =
@@ -87,9 +87,13 @@ fun ColumnScope.ManagementList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    val good = row.state in listOf("active", "running")
-                    Mark(if (docker) Glyph.Box else Glyph.Layers, if (good) Accent else Muted, 20)
-                    Column(Modifier.weight(1f)) {
+                    val status = when (row.state) {
+                        "active", "running" -> DeckColors.success
+                        "failed", "dead" -> DeckColors.danger
+                        else -> DeckColors.amber
+                    }
+                    IconBadge(if (docker) Glyph.Box else Glyph.Layers, status)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(
                             row.name,
                             fontSize = 16.sp,
@@ -97,17 +101,7 @@ fun ColumnScope.ManagementList(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            row.state,
-                            fontFamily = Mono,
-                            color =
-                                when {
-                                    good -> Accent
-                                    row.state == "failed" -> Danger
-                                    else -> Amber
-                                },
-                            fontSize = 12.sp,
-                        )
+                        TagBadge(row.state, status)
                     }
                     Action(Glyph.More, "管理 " + row.name) { if (!busy) detail = row }
                 }
@@ -124,8 +118,8 @@ fun ColumnScope.ManagementList(
                     is ContainerInfo -> {
                         Hint(row.image + "  ·  " + row.summary)
                         if (row.cpu.isNotBlank() || row.memory.isNotBlank())
-                            Hint("CPU " + row.cpu + "    内存 " + row.memory, Sky)
-                        else if (row.state == "running") Hint("资源统计不可用", Amber)
+                            Hint("CPU " + row.cpu + "    内存 " + row.memory, DeckColors.secondary)
+                        else if (row.state == "running") Hint("资源统计不可用", DeckColors.amber)
                     }
                 }
             }
@@ -140,9 +134,9 @@ fun ColumnScope.ManagementList(
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(row.id, color = Muted, fontFamily = Mono, fontSize = 12.sp)
+                    Text(row.id, color = DeckColors.mutedText, fontFamily = Mono, fontSize = 12.sp)
                     Hint(server.user + "@" + server.host + " · " + row.state)
-                    HorizontalDivider(color = Hair)
+                    HorizontalDivider(color = DeckColors.hair)
                     TextButton(
                         onClick = {
                             detail = null
@@ -161,7 +155,7 @@ fun ColumnScope.ManagementList(
                             Text("进入容器终端")
                         }
                     }
-                    HorizontalDivider(color = Hair)
+                    HorizontalDivider(color = DeckColors.hair)
                     Operation.entries.forEach { action ->
                         TextButton(
                             onClick = {
@@ -171,7 +165,7 @@ fun ColumnScope.ManagementList(
                         ) {
                             Text(
                                 action.label,
-                                color = if (action == Operation.START) Accent else Amber,
+                                color = if (action == Operation.START) DeckColors.accent else DeckColors.label(DeckColors.amber),
                             )
                         }
                     }

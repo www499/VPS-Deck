@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -366,7 +368,7 @@ fun FilesScreen(vm: DeckVm) {
             }
         }
         if (b.error.isNotBlank())
-            Hint(b.error, Danger, Modifier.padding(horizontal = 16.dp, vertical = 5.dp))
+            Hint(b.error, DeckColors.danger, Modifier.padding(horizontal = 16.dp, vertical = 5.dp))
         if (b.busy) {
             val task = b.transfer
             if (b.searchingTree)
@@ -374,7 +376,7 @@ fun FilesScreen(vm: DeckVm) {
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Hint("正在搜索子目录…", Accent, Modifier.weight(1f))
+                    Hint("正在搜索子目录…", DeckColors.accent, Modifier.weight(1f))
                     TextButton(onClick = { b.stopSearch = true }) { Text("取消搜索") }
                 }
             else if (task == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -382,7 +384,7 @@ fun FilesScreen(vm: DeckVm) {
                 Column(Modifier.padding(horizontal = 16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Hint(b.label, Accent)
+                            Hint(b.label, DeckColors.accent)
                             Hint(bytes(b.completed) + " / " + bytes(b.total))
                         }
                         TextButton(onClick = { task.cancel() }) { Text("取消传输") }
@@ -454,7 +456,7 @@ fun FilesScreen(vm: DeckVm) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (model.detail.isNotEmpty()) Hint(model.detail)
                         Field(model.label, model.value) { model.value = it }
-                        if (invalid.isNotEmpty()) Hint(invalid, Danger)
+                        if (invalid.isNotEmpty()) Hint(invalid, DeckColors.danger)
                     }
                 },
                 confirmButton = {
@@ -497,13 +499,15 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
         }
         Text(
             b.directory.ifEmpty { "主目录" },
-            Modifier.weight(1f).clickable(enabled = !b.busy) {
-                b.input = Input("跳转到目录", "绝对路径", b.directory) { b.load(Paths.absolute(it)) }
-            },
+            Modifier.weight(1f).clip(CircleShape).background(DeckColors.accentContainer)
+                .clickable(enabled = !b.busy) {
+                    b.input = Input("跳转到目录", "绝对路径", b.directory) { b.load(Paths.absolute(it)) }
+                }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             fontFamily = Mono,
-            color = Accent,
+            color = DeckColors.onAccentContainer,
         )
         Action(Glyph.Search, "搜索当前目录") {
             if (!b.busy) {
@@ -588,7 +592,7 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
                     r.skipped +
                     " 项" +
                     if (r.limited) " · 仅部分结果" else "",
-                if (r.limited) Amber else Accent,
+                if (r.limited) DeckColors.amber else DeckColors.accent,
                 Modifier.weight(1f),
             )
             TextButton(
@@ -603,7 +607,7 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
     }
     Hint(
         "SFTP   /   " + visible.size + " 项" + if (!b.hidden) "   ·   不显示点文件" else "",
-        Muted,
+        DeckColors.muted,
         Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
     )
     val stamp = remember { SimpleDateFormat("MM-dd HH:mm", Locale.ROOT) }
@@ -624,12 +628,11 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Mark(
-                        if (item.directory) Glyph.Folder
-                        else if (item.link) Glyph.Route else Glyph.File,
-                        if (item.directory) Accent else Muted,
-                        21,
-                    )
+                    when {
+                        item.directory -> IconBadge(Glyph.Folder, DeckColors.accent)
+                        item.link -> IconBadge(Glyph.Route, DeckColors.secondary)
+                        else -> IconBadge(Glyph.File, DeckColors.muted)
+                    }
                     Column(Modifier.weight(1f)) {
                         Text(
                             item.name,
@@ -637,14 +640,14 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
                             overflow = TextOverflow.Ellipsis,
                             fontSize = 15.sp,
                         )
-                        if (b.results != null) Hint(Paths.parent(item.path), Sky)
+                        if (b.results != null) Hint(Paths.parent(item.path), DeckColors.secondary)
                         Text(
                             item.rights +
                                 "  " +
                                 stamp.format(Date(item.time)) +
                                 if (item.regular) "  " + bytes(item.bytes) else "",
                             fontFamily = Mono,
-                            color = Muted,
+                            color = DeckColors.mutedText,
                             fontSize = 11.sp,
                             lineHeight = 18.sp,
                         )
@@ -685,7 +688,7 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
                                 )
                             DropdownMenuItem(
                                 text = {
-                                    Text(if (item.directory) "删除空目录" else "删除", color = Danger)
+                                    Text(if (item.directory) "删除空目录" else "删除", color = DeckColors.danger)
                                 },
                                 onClick = {
                                     menu = false
@@ -694,7 +697,7 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
                             )
                             if (item.directory)
                                 DropdownMenuItem(
-                                    text = { Text("递归删除", color = Danger) },
+                                    text = { Text("递归删除", color = DeckColors.danger) },
                                     onClick = {
                                         menu = false
                                         b.delete(item, true)
@@ -703,7 +706,7 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
                         }
                     }
                 }
-                HorizontalDivider(color = Hair)
+                HorizontalDivider(color = DeckColors.hair)
             }
         }
     }

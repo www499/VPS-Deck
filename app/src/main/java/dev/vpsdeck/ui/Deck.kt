@@ -4,11 +4,15 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
 import dev.vpsdeck.*
@@ -18,7 +22,6 @@ const val EXIT_NOTE = "实际代理出口未经验证。外部客户端的 DIREC
 
 @Composable
 fun Deck(vm: DeckVm, authenticate: (Boolean) -> Unit) {
-    val black = vm.options.black
     val catalog = vm.catalog
     val snackbar = remember(catalog == null) { SnackbarHostState() }
     val view = LocalView.current
@@ -33,7 +36,7 @@ fun Deck(vm: DeckVm, authenticate: (Boolean) -> Unit) {
             snackbar.showSnackbar(it)
         }
     }
-    DeckTheme(black) {
+    DeckTheme(DeckThemeId.fromId(vm.options.theme), vm.options.black) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 if (catalog == null) Locked(vm, authenticate)
@@ -45,8 +48,9 @@ fun Deck(vm: DeckVm, authenticate: (Boolean) -> Unit) {
                     when (val editor = vm.editor) {
                         is Server -> key(editor.id) { ServerForm(vm, editor) }
                         is Route -> key(editor.id) { RouteForm(vm, editor) }
-                        else ->
-                            Column(Modifier.fillMaxSize()) {
+                        else -> {
+                            if (vm.panelServerId != null) PanelScreen(vm)
+                            else Column(Modifier.fillMaxSize()) {
                                 Box(Modifier.weight(1f).fillMaxWidth()) {
                                     when (vm.page) {
                                         Page.SERVERS -> Servers(vm)
@@ -58,6 +62,7 @@ fun Deck(vm: DeckVm, authenticate: (Boolean) -> Unit) {
                                 }
                                 if (!keyboardOpen) Navigation(vm)
                             }
+                        }
                     }
                     vm.testTrust?.let { (server, issue) ->
                         HostDialog(server, issue, { vm.testTrust = null }) {
@@ -77,11 +82,18 @@ fun Deck(vm: DeckVm, authenticate: (Boolean) -> Unit) {
 
 @Composable
 private fun Navigation(vm: DeckVm) {
-    HorizontalDivider(color = Hair)
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+    HorizontalDivider(color = DeckColors.hair)
+    Row(Modifier.fillMaxWidth().background(DeckColors.surfaceElevated).padding(vertical = 4.dp)) {
         Page.entries.forEach { page ->
             val current = vm.page == page
-            val color by animateColorAsState(if (current) Accent else Muted, label = "nav")
+            val color by animateColorAsState(
+                if (current) DeckColors.accent else DeckColors.mutedText,
+                label = "nav",
+            )
+            val indicator by animateColorAsState(
+                if (current) DeckColors.accentContainer else DeckColors.surfaceElevated,
+                label = "indicator",
+            )
             val icon =
                 when (page) {
                     Page.SERVERS -> Glyph.Server
@@ -92,13 +104,26 @@ private fun Navigation(vm: DeckVm) {
                 }
             Column(
                 Modifier.weight(1f)
-                    .clickable { if (vm.canNavigate()) vm.page = page }
-                    .padding(vertical = 6.dp),
+                    .selectable(selected = current, role = Role.Tab) {
+                        if (vm.canNavigate()) vm.page = page
+                    }
+                    .padding(vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Mark(icon, color, 21)
-                Text(page.title, color = color, fontSize = 12.sp, lineHeight = 16.sp)
+                Box(
+                    Modifier.size(54.dp, 30.dp).background(indicator, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Mark(icon, if (current) DeckColors.onAccentContainer else color, 21)
+                }
+                Text(
+                    page.title,
+                    color = color,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                )
             }
         }
     }
@@ -108,18 +133,29 @@ private fun Navigation(vm: DeckVm) {
 private fun Locked(vm: DeckVm, auth: (Boolean) -> Unit) {
     var reset by remember { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
+        Modifier.fillMaxSize()
+            .background(Brush.radialGradient(listOf(DeckColors.accent.copy(.13f), DeckColors.background)))
+            .verticalScroll(rememberScrollState())
+            .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Mark(Glyph.Layers, Accent, 60)
+        val badge = RoundedCornerShape(28.dp)
+        Box(
+            Modifier.size(92.dp)
+                .background(DeckColors.accentContainer, badge)
+                .border(1.dp, DeckColors.accent.copy(.38f), badge),
+            contentAlignment = Alignment.Center,
+        ) {
+            Mark(Glyph.Layers, DeckColors.accent, 52)
+        }
         Spacer(Modifier.height(18.dp))
         Text("VPS Deck", fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
         Spacer(Modifier.height(8.dp))
         Hint("私有终端与服务器管理")
         Spacer(Modifier.height(32.dp))
         if (vm.lockMessage.isNotEmpty()) {
-            Hint(vm.lockMessage, Amber)
+            Hint(vm.lockMessage, DeckColors.amber)
             Spacer(Modifier.height(16.dp))
         }
         Primary(
@@ -132,14 +168,17 @@ private fun Locked(vm: DeckVm, auth: (Boolean) -> Unit) {
         TextButton(enabled = !vm.busy, onClick = { auth(true) }) { Text("使用系统锁屏密码") }
         Spacer(Modifier.height(36.dp))
         Row(
+            Modifier.background(DeckColors.surface, CircleShape)
+                .border(1.dp, DeckColors.hair, CircleShape)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Mark(Glyph.Lock, Muted, 15)
+            Mark(Glyph.Lock, DeckColors.muted, 15)
             Hint("凭据仅保存在此设备")
         }
         TextButton(onClick = { reset = true }, enabled = !vm.busy) {
-            Text("重置本机数据", fontSize = 12.sp, color = Muted)
+            Text("重置本机数据", fontSize = 12.sp, color = DeckColors.mutedText)
         }
     }
     if (reset) WipeDialog(vm) { reset = false }
@@ -153,7 +192,7 @@ fun WipeDialog(vm: DeckVm, dismiss: () -> Unit) {
         title = { Text("清除全部本地数据？") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Hint("将断开会话并永久删除服务器、凭据、主机指纹、代理、快捷命令和密钥。远程文件不受影响。", Danger)
+                Hint("将断开会话并永久删除服务器、凭据、主机指纹、代理、快捷命令和密钥。远程文件不受影响。", DeckColors.danger)
                 Field("输入「清除」确认", text) { text = it }
             }
         },
@@ -176,7 +215,7 @@ fun WipeDialog(vm: DeckVm, dismiss: () -> Unit) {
 fun HostDialog(s: Server, issue: ConnectionFailure.Trust, dismiss: () -> Unit, trust: () -> Unit) {
     AlertDialog(
         onDismissRequest = dismiss,
-        icon = { Mark(Glyph.Shield, if (issue.changed) Danger else Amber, 30) },
+        icon = { Mark(Glyph.Shield, if (issue.changed) DeckColors.danger else DeckColors.amber, 30) },
         title = { Text(if (issue.changed) "主机密钥已改变" else "核对主机指纹") },
         text = {
             Column(
@@ -185,13 +224,13 @@ fun HostDialog(s: Server, issue: ConnectionFailure.Trust, dismiss: () -> Unit, t
             ) {
                 Text(s.host + ":" + s.port, fontFamily = Mono)
                 if (issue.changed) {
-                    Hint("已阻止连接。请通过 VPS 控制台等独立渠道复核，确认原因后再编辑服务器指纹。", Danger)
+                    Hint("已阻止连接。请通过 VPS 控制台等独立渠道复核，确认原因后再编辑服务器指纹。", DeckColors.danger)
                     Hint("原指纹")
                     SelectionContainer { Text(s.fingerprint, fontFamily = Mono, fontSize = 14.sp) }
                 } else Hint("首次连接尚未登录。请与可信渠道提供的 SSH 主机公钥指纹逐字比对后再信任。")
                 Hint("收到的 SHA256 指纹")
                 SelectionContainer {
-                    Text(issue.observed, fontFamily = Mono, color = Accent, fontSize = 15.sp)
+                    Text(issue.observed, fontFamily = Mono, color = DeckColors.accent, fontSize = 15.sp)
                 }
             }
         },

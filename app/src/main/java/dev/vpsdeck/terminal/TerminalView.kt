@@ -2,16 +2,18 @@ package dev.vpsdeck.terminal
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.util.Base64
 import android.view.*
 import android.view.inputmethod.*
 import android.webkit.*
+import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import dev.vpsdeck.core.Keys
 import dev.vpsdeck.core.Terminal
+import dev.vpsdeck.ui.DeckThemeId
+import dev.vpsdeck.ui.TerminalPalette
 import java.io.ByteArrayInputStream
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
@@ -37,13 +39,13 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
     private var ready = false
     private var dead = false
     private var font = 14
-    private var oled = false
+    private var colors = DeckThemeId.TOKYO_NIGHT.resolve(false).terminal
     private var pending = ""
     private val ime
         get() = context.getSystemService(InputMethodManager::class.java)
 
     init {
-        setBackgroundColor(Color.rgb(8, 13, 17))
+        setBackgroundColor(colors.background.toColorInt())
         isFocusable = true
         isFocusableInTouchMode = true
         isSaveEnabled = false
@@ -133,7 +135,8 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
         when (msg.getString("kind")) {
             "ready" -> {
                 ready = true
-                appearance()
+                transmit("font", font)
+                transmit("theme", colors.toJson())
                 pump()
             }
             "ack" -> {
@@ -194,17 +197,17 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
         ime.hideSoftInputFromWindow(windowToken, 0)
     }
 
-    fun configure(size: Int, black: Boolean) {
-        if (font != size || oled != black) {
+    fun configure(size: Int, palette: TerminalPalette) {
+        if (dead) return
+        if (font != size) {
             font = size
-            oled = black
-            appearance()
+            transmit("font", font)
         }
-    }
-
-    private fun appearance() {
-        transmit("font", font)
-        transmit("theme", if (oled) "#000000" else "#080d11")
+        if (colors != palette) {
+            colors = palette
+            setBackgroundColor(palette.background.toColorInt())
+            transmit("theme", palette.toJson())
+        }
     }
 
     fun release() {
@@ -413,8 +416,9 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
                 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
                 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'nonce-deckLocalOnly'">
                 <style>${asset("xterm.css")}
-                html,body,#term{width:100%;height:100%;margin:0;padding:0;overflow:hidden;background:#080d11}
-                #term{background:inherit}.xterm{padding-left:2px}.xterm-viewport::-webkit-scrollbar{width:0}
+                html,body,#term{width:100%;height:100%;margin:0;padding:0;overflow:hidden;background:transparent}
+                #term,.xterm,.xterm .xterm-viewport{background:inherit}
+                .xterm{padding-left:2px}.xterm-viewport::-webkit-scrollbar{width:0}
                 </style></head><body><div id="term"></div>
                 <script nonce="deckLocalOnly">${asset("xterm.js")}
                 </script><script nonce="deckLocalOnly">${asset("bridge.js")}

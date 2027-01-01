@@ -67,6 +67,12 @@ data class Catalog(
                                 put("auto", s.auto)
                                 put("tmux", s.tmux)
                                 put("retry", s.reconnect)
+                                put("panel", s.panelEnabled)
+                                put("panelTls", s.panelHttps)
+                                put("panelHost", s.panelHost)
+                                put("panelPort", s.panelPort)
+                                put("panelPath", s.panelPath)
+                                put("panelPin", s.panelCertPin)
                             }
                         }
                     ),
@@ -123,6 +129,12 @@ data class Catalog(
                             getBoolean("auto"),
                             getBoolean("tmux"),
                             getBoolean("retry"),
+                            panelEnabled = optBoolean("panel", false),
+                            panelHttps = optBoolean("panelTls", false),
+                            panelHost = optString("panelHost", ""),
+                            panelPort = optInt("panelPort", 2095),
+                            panelPath = optString("panelPath", "/app/"),
+                            panelCertPin = optString("panelPin", ""),
                         )
                     }
                 },

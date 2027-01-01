@@ -88,6 +88,45 @@ class PolicyTest {
     }
 
     @Test
+    fun panelConfiguration() {
+        val server = Server(
+            name = "demo", host = "2001:db8::7", routeId = "route", user = "u",
+            secret = "x", panelEnabled = true,
+        )
+        server.validate()
+        assertEquals("http://[2001:db8::7]:2095/app/", server.panelDisplayUrl())
+        assertEquals("/app/", server.copy(panelPath = "").normalizedPanelPath())
+        assertEquals("/ui/", server.copy(panelPath = " ui/ ").normalizedPanelPath())
+        val tls = server.copy(
+            panelHttps = true, panelHost = "panel.invalid", panelPort = 443,
+            panelCertPin = "SHA256:" + "a".repeat(43),
+        )
+        tls.validate()
+        assertEquals("https://panel.invalid/app/", tls.panelDisplayUrl())
+        assertEquals("Server(${server.id})", tls.toString())
+        for (path in listOf("", "ui", "//elsewhere", "/\\host", "/x?", "/#", "/a b", "/\r\n", "/".padEnd(257, 'a'))) {
+            assertThrows(IllegalArgumentException::class.java) { tls.copy(panelPath = path).validate() }
+        }
+        for (invalid in listOf(
+            tls.copy(panelHost = "a\r\nx"), tls.copy(panelPort = 0), tls.copy(panelPort = 65536),
+            tls.copy(panelCertPin = "SHA256:short"),
+        )) assertThrows(IllegalArgumentException::class.java) { invalid.validate() }
+    }
+
+    @Test
+    fun panelRouteCannotBeSubstituted() {
+        val gate = ProxyGate { 1L }
+        val route = Route()
+        assertThrows(ConnectionFailure.Blocked::class.java) {
+            gate.begin().tunnelEndpoint("demo.invalid", 80, route, 500, "other")
+        }
+        assertThrows(ConnectionFailure.Blocked::class.java) {
+            gate.begin().tunnelEndpoint("localhost", route.port, route, 500)
+        }
+        assertEquals(0, gate.count())
+    }
+
+    @Test
     fun boundedReplay() {
         val log = Transcript(5)
         log.append("abcdefgh".toByteArray())

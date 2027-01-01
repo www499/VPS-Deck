@@ -71,12 +71,45 @@ data class Server(
     val auto: Boolean = false,
     val tmux: Boolean = false,
     val reconnect: Boolean = true,
+    val panelEnabled: Boolean = false,
+    val panelHttps: Boolean = false,
+    val panelHost: String = "",
+    val panelPort: Int = 2095,
+    val panelPath: String = "/app/",
+    val panelCertPin: String = "",
 ) {
     override fun toString() = "Server($id)"
+
+    fun effectivePanelHost() = panelHost.trim().ifEmpty { host.trim() }
+
+    fun normalizedPanelPath() =
+        panelPath.trim().ifEmpty { "/app/" }.let { if (it.startsWith('/')) it else "/$it" }
+
+    internal fun panelAuthority(): String {
+        val name = Address.target(effectivePanelHost()).authority
+        return if (panelPort == (if (panelHttps) 443 else 80)) name else "$name:$panelPort"
+    }
+
+    fun panelDisplayUrl() =
+        (if (panelHttps) "https://" else "http://") + panelAuthority() + normalizedPanelPath()
+
+    internal fun validatePanel() {
+        require(panelEnabled) { "未启用 S-UI 面板" }
+        Address.target(effectivePanelHost())
+        require(panelPort in 1..65535) { "面板端口应在 1 到 65535 之间" }
+        require(
+            panelPath.length <= 256 && panelPath.startsWith('/') && !panelPath.startsWith("//") &&
+                panelPath.none { it.isISOControl() || it.isWhitespace() || it in "?#\\" }
+        ) { "面板路径须以单个 / 开头，不含空白、查询或片段，最多 256 个字符" }
+        require(panelCertPin.isEmpty() || Regex("SHA256:[A-Za-z0-9+/]{43}").matches(panelCertPin)) {
+            "证书指纹应为 SHA256: 和 43 位 Base64 字符"
+        }
+    }
 
     fun validate() {
         require(name.isNotBlank()) { "请填写服务器名称" }
         Address.target(host)
+        if (panelEnabled) validatePanel()
         require(port in 1..65535) { "SSH 端口应在 1 到 65535 之间" }
         require(user.isNotBlank() && user.none { it.isISOControl() }) { "请填写有效用户名" }
         require(routeId.isNotBlank()) { "必须选择代理" }

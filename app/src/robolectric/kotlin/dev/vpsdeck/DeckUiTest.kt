@@ -3,21 +3,59 @@ package dev.vpsdeck
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
+import android.os.Looper
 import android.view.WindowManager
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import dev.vpsdeck.core.*
 import dev.vpsdeck.store.Catalog
+import dev.vpsdeck.store.EncryptedCatalog
+import dev.vpsdeck.store.VaultDao
+import dev.vpsdeck.store.VaultSession
+import dev.vpsdeck.ui.DeckThemeId
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+
+// Robolectric has WebView and WebStorage shadows, but no ServiceWorkerController provider.
+@org.robolectric.annotation.Implements(android.webkit.ServiceWorkerController::class)
+class WorkerControllerShadow {
+    companion object {
+        private val settings = object : android.webkit.ServiceWorkerWebSettings() {
+            private var networkBlocked = false
+            private var files = true
+            private var content = true
+            override fun getAllowContentAccess() = content
+            override fun setAllowContentAccess(value: Boolean) { content = value }
+            override fun getAllowFileAccess() = files
+            override fun setAllowFileAccess(value: Boolean) { files = value }
+            override fun getBlockNetworkLoads() = networkBlocked
+            override fun setBlockNetworkLoads(value: Boolean) { networkBlocked = value }
+            override fun getCacheMode() = 0
+            override fun setCacheMode(value: Int) = Unit
+        }
+
+        @JvmStatic
+        @Suppress("DEPRECATION")
+        @org.robolectric.annotation.Implementation
+        fun getInstance(): android.webkit.ServiceWorkerController =
+            object : android.webkit.ServiceWorkerController() {
+                override fun getServiceWorkerWebSettings() = settings
+                override fun setServiceWorkerClient(client: android.webkit.ServiceWorkerClient?) = Unit
+            }
+    }
+}
 
 @Config(sdk = [29, 36], qualifiers = "zh-rCN-w412dp-h892dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -80,6 +118,164 @@ class DeckUiTest {
         compose.onNodeWithText("完成").performClick()
         compose.onNodeWithContentDescription("立即锁定").performClick()
         compose.onNodeWithText("验证身份并解锁").assertExists()
+    }
+
+    @Test
+    fun themeSwitching() {
+        val vm = fixture(Catalog())
+        val store = (compose.activity.application as DeckApp).options
+        compose.onNodeWithText("设置").performClick()
+        fun awaitSaved(theme: DeckThemeId, black: Boolean = false) {
+            compose.waitUntil(5000) {
+                // The DataStore edit resumes on the caller's dispatcher under Robolectric.
+                shadowOf(Looper.getMainLooper()).idle()
+                val saved = runBlocking { store.values.first() }
+                saved.theme == theme.id && saved.black == black
+            }
+        }
+        compose.onNodeWithText("外观与主题").assertIsDisplayed()
+        compose.onNodeWithText("Tokyo Night").assertIsSelected()
+        val themes = DeckThemeId.entries.drop(1) + DeckThemeId.TOKYO_NIGHT
+        for (theme in themes) {
+            compose.onNodeWithText(theme.title).performScrollTo().performClick()
+            compose.runOnIdle {
+                assertEquals(theme.id, vm.options.theme)
+                val window = compose.activity.window
+                val bars = WindowCompat.getInsetsController(window, window.decorView)
+                val light = theme == DeckThemeId.CATPPUCCIN_LATTE
+                assertEquals(light, bars.isAppearanceLightStatusBars)
+                assertEquals(light, bars.isAppearanceLightNavigationBars)
+            }
+            compose.onNodeWithText(theme.title).assertIsSelected()
+            awaitSaved(theme)
+            if (theme == DeckThemeId.CATPPUCCIN_LATTE) {
+                compose.onNodeWithText("仅在深色主题下生效").performScrollTo().assertIsDisplayed()
+            }
+            capture("theme-" + theme.id)
+            if (theme == DeckThemeId.CATPPUCCIN_LATTE) {
+                compose.onNodeWithText("快捷命令").performScrollTo()
+                compose.onNodeWithText("ops@deck", substring = true).assertIsDisplayed()
+                capture("theme-terminal-latte")
+            }
+        }
+        val oled = compose.onNodeWithText("OLED 纯黑")
+        oled.performScrollTo().performClick().assertIsOn()
+        awaitSaved(DeckThemeId.TOKYO_NIGHT, black = true)
+        capture("theme-oled")
+        compose.onNodeWithText("Catppuccin Latte").performScrollTo().performClick()
+        oled.performScrollTo().assertIsOn()
+        compose.onNodeWithText("仅在深色主题下生效").assertIsDisplayed()
+        awaitSaved(DeckThemeId.CATPPUCCIN_LATTE, black = true)
+        oled.performClick().assertIsOff()
+        awaitSaved(DeckThemeId.CATPPUCCIN_LATTE)
+        compose.onNodeWithText("Tokyo Night").performScrollTo().performClick()
+        awaitSaved(DeckThemeId.TOKYO_NIGHT)
+    }
+
+    @Test
+    @Config(shadows = [WorkerControllerShadow::class])
+    fun panelIsolation() {
+        compose.runOnIdle {
+            val view = dev.vpsdeck.terminal.PanelView(compose.activity, 12345, {}, {}, {})
+            assertFalse(view.settings.allowFileAccess)
+            assertFalse(view.settings.allowContentAccess)
+            assertTrue(android.webkit.ServiceWorkerController.getInstance().serviceWorkerWebSettings.blockNetworkLoads)
+            val client = view.webViewClient
+            fun request(address: String) = object : android.webkit.WebResourceRequest {
+                override fun getUrl() = android.net.Uri.parse(address)
+                override fun isForMainFrame() = true
+                override fun isRedirect() = false
+                override fun hasGesture() = false
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders() = emptyMap<String, String>()
+            }
+            for (address in listOf(
+                "http://127.0.0.1:12346/", "http://localhost:12345/", "https://127.0.0.1:12345/",
+                "http://user@127.0.0.1:12345/", "file:///tmp/test", "https://example.invalid/",
+            )) {
+                val external = request(address)
+                assertTrue(client.shouldOverrideUrlLoading(view, external))
+                assertEquals(403, client.shouldInterceptRequest(view, external)?.statusCode)
+            }
+            val local = request("http://127.0.0.1:12345/app/")
+            assertFalse(client.shouldOverrideUrlLoading(view, local))
+            assertNull(client.shouldInterceptRequest(view, local))
+            view.enter(local.url.toString())
+            view.release()
+            assertNotNull(client.shouldInterceptRequest(view, local))
+        }
+    }
+
+    @Test
+    @Config(shadows = [WorkerControllerShadow::class])
+    fun suiPanelFlow() {
+        val route = Route()
+        val server = Server(
+            name = "东京开发机", host = "server.invalid", routeId = route.id,
+            user = "tester", secret = "fixture", group = "开发",
+        )
+        val vm = fixture(Catalog(listOf(server), listOf(route)))
+        val dao = object : VaultDao {
+            override fun current(): EncryptedCatalog? = null
+            override fun save(value: EncryptedCatalog) = Unit
+            override fun erase() = Unit
+        }
+        compose.runOnIdle {
+            DeckVm::class.java.getDeclaredField("session").apply {
+                isAccessible = true
+                set(vm, VaultSession(dao, ByteArray(0), ByteArray(32)))
+            }
+        }
+        compose.onNodeWithContentDescription("服务器操作").performClick()
+        compose.onNodeWithText("配置 S-UI 面板").performClick()
+        compose.onNodeWithText("启用 S-UI 面板").performScrollTo().performClick()
+        compose.onNodeWithText("HTTPS").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.onNodeWithText("HTTPS").assertIsSelected()
+        compose.onNodeWithText("2095").assertExists()
+        compose.onNodeWithText("/app/").assertExists()
+        compose.onNodeWithText("TLS 证书指纹 · 可选").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("保存").performClick()
+        compose.onAllNodesWithText("保存").onLast().performClick()
+        compose.waitUntil(5000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.editor == null
+        }
+        assertTrue(vm.catalog!!.servers.single().panelHttps)
+        compose.onNodeWithText("S-UI").assertIsDisplayed()
+        capture("server-panel")
+        compose.onNodeWithText("S-UI").performClick()
+        compose.waitUntil(5000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.panelEntry != null || vm.panelError != null
+        }
+        compose.onNodeWithContentDescription("刷新面板").assertIsDisplayed()
+        compose.onNodeWithText("https://server.invalid:2095/app/").assertIsDisplayed()
+        compose.onNodeWithText("代理转发 · SOCKS5 · 本地代理 · 仅允许当前面板流量").assertIsDisplayed()
+        capture("panel")
+        val original = requireNotNull(vm.panelEntry) { vm.panelError.orEmpty() }
+        compose.onNodeWithContentDescription("面板操作").performClick()
+        compose.onNodeWithText("清除面板会话").performClick()
+        compose.waitUntil(5000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.panelEntry != null && vm.panelEntry != original
+        }
+        compose.runOnIdle { vm.getApplication<DeckApp>().gate.invalidate() }
+        compose.waitUntil(5000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.panelEntry == null && vm.panelError != null
+        }
+        capture("panel-error")
+        compose.onNodeWithText("面板连接已阻止").assertIsDisplayed()
+        compose.runOnIdle { assertNull(vm.panelEntry) }
+        compose.onNodeWithContentDescription("关闭面板").performClick()
+        compose.onNodeWithText("S-UI").performClick()
+        compose.runOnIdle {
+            vm.lock()
+            assertNull(vm.panelServerId)
+            assertNull(vm.panelEntry)
+        }
+        compose.onNodeWithText("验证身份并解锁").assertIsDisplayed()
     }
 
     @Test

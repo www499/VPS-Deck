@@ -3,12 +3,16 @@ package dev.vpsdeck.ui
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,7 +66,7 @@ fun ConnectedPane(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, false),
                         )
-                        Mark(Glyph.Next, Accent, 15)
+                        Mark(Glyph.Next, DeckColors.accent, 15)
                     }
                     DropdownMenu(expanded = choose, onDismissRequest = { choose = false }) {
                         vm.tabs.forEachIndexed { i, t ->
@@ -87,7 +91,7 @@ fun ConnectedPane(
                 Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Mark(Glyph.Shield, Muted, 36)
+                IconBadge(Glyph.Shield, DeckColors.secondary)
                 Text("需要已连接的 SSH 会话", fontSize = 19.sp)
                 Hint("所有操作均复用已验证的会话。请先连接服务器，或在右上角切换到已连接的终端。")
                 Primary(if (current == null) "前往服务器" else "查看当前终端") {
@@ -139,7 +143,7 @@ fun MonitorScreen(vm: DeckVm) {
                 }
             }
             val error = vm.metricErrors[s.id]
-            if (error != null) item { Hint(error + "。下方可能为上次采样。", Amber) }
+            if (error != null) item { Hint(error + "。下方可能为上次采样。", DeckColors.amber) }
             if (m == null && error == null)
                 item {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -151,7 +155,7 @@ fun MonitorScreen(vm: DeckVm) {
                         StatPanel(
                             "CPU",
                             pct(m.cpu),
-                            Accent,
+                            DeckColors.accent,
                             history,
                             { it.cpu },
                             Modifier.weight(1f),
@@ -159,7 +163,7 @@ fun MonitorScreen(vm: DeckVm) {
                         StatPanel(
                             "内存",
                             pct(m.memoryPercent()),
-                            Sky,
+                            DeckColors.secondary,
                             history,
                             { it.memoryPercent() },
                             Modifier.weight(1f),
@@ -172,15 +176,15 @@ fun MonitorScreen(vm: DeckVm) {
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Hint("↓  " + speed(m.down), Accent)
-                            Hint("↑  " + speed(m.up), Sky)
+                            Hint("↓  " + speed(m.down), DeckColors.accent)
+                            Hint("↑  " + speed(m.up), DeckColors.secondary)
                         }
                         val peak = history.maxOf { maxOf(it.down ?: 0.0, it.up ?: 0.0, 1.0) }
                         Plot(
                             history,
                             listOf(
-                                Accent to { v: Metrics -> v.down },
-                                Sky to { v: Metrics -> v.up },
+                                DeckColors.accent to { v: Metrics -> v.down },
+                                DeckColors.secondary to { v: Metrics -> v.up },
                             ),
                             peak,
                             84,
@@ -217,7 +221,7 @@ fun MonitorScreen(vm: DeckVm) {
 @Composable
 fun Info(name: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Hint(name, Muted, Modifier.width(108.dp))
+        Hint(name, DeckColors.muted, Modifier.width(108.dp))
         Text(value.ifEmpty { "—" }, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 21.sp)
     }
 }
@@ -229,13 +233,25 @@ private fun Meter(name: String, used: Long, total: Long) {
         Hint(if (total == 0L) "未启用" else bytes(used * 1024) + " / " + bytes(total * 1024))
     }
     val percent = Metrics.percent(used, total)
-    if (percent != null)
-        LinearProgressIndicator(
-            progress = { percent.toFloat() / 100f },
-            modifier = Modifier.fillMaxWidth(),
-            color = if (percent > 90) Amber else Accent,
-            trackColor = Hair,
-        )
+    if (percent == null) return
+    val fraction = (percent / 100).toFloat().coerceIn(0f, 1f)
+    val color = when {
+        percent > 90 -> DeckColors.danger
+        percent > 75 -> DeckColors.amber
+        else -> DeckColors.success
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.weight(1f).height(8.dp).clip(CircleShape).background(DeckColors.hair)
+                .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) }
+        ) {
+            Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(color, CircleShape))
+        }
+        TagBadge(pct(percent), color)
+    }
 }
 
 @Composable
@@ -248,12 +264,18 @@ private fun StatPanel(
     modifier: Modifier,
 ) {
     Panel(modifier) {
-        Hint(title)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Box(Modifier.size(7.dp).background(color, CircleShape))
+            Hint(title)
+        }
         Text(
             value,
             fontFamily = Mono,
-            fontSize = 23.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.SemiBold,
             color = color,
         )
         Plot(data, listOf(color to select), 100.0, 56)
@@ -267,31 +289,57 @@ private fun Plot(
     max: Double,
     height: Int,
 ) {
+    val grid = DeckColors.hair
+    val surface = DeckColors.surface
     Canvas(Modifier.fillMaxWidth().height(height.dp)) {
+        val pad = 6.dp.toPx()
+        val bottom = size.height - pad
+        val width = size.width - 2 * pad
+        if (width <= 0 || bottom <= pad) return@Canvas
+        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
         for (i in 0..2) {
-            val y = i * size.height / 2
-            drawLine(Hair, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+            val y = pad + i * (bottom - pad) / 2
+            drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(), pathEffect = dash)
         }
         if (data.isEmpty()) return@Canvas
         val span = maxOf(1L, data.last().at - data.first().at)
         for ((color, select) in series) {
+            val line = Path()
+            val area = Path()
             var last: Offset? = null
-            val path = Path()
+            // Close each segment separately so missing samples leave a gap.
+            fun endSegment() {
+                last?.let {
+                    area.lineTo(it.x, bottom)
+                    area.close()
+                }
+            }
             for (item in data) {
                 val value = select(item)
                 if (value == null) {
+                    endSegment()
                     last = null
                     continue
                 }
-                val x =
-                    if (data.size == 1) size.width
-                    else size.width * (item.at - data.first().at).toFloat() / span
-                val y = size.height * (1f - (value / max).toFloat().coerceIn(0f, 1f))
-                if (last == null) path.moveTo(x, y) else path.lineTo(x, y)
+                val position =
+                    if (data.size == 1) 1f else (item.at - data.first().at).toFloat() / span
+                val x = pad + width * position
+                val y = bottom - (bottom - pad) * (value / max).toFloat().coerceIn(0f, 1f)
+                if (last == null) {
+                    line.moveTo(x, y)
+                    area.moveTo(x, bottom)
+                } else line.lineTo(x, y)
+                area.lineTo(x, y)
                 last = Offset(x, y)
             }
-            drawPath(path, color, style = Stroke(1.8.dp.toPx()))
-            last?.let { drawCircle(color, 2.dp.toPx(), it) }
+            endSegment()
+            drawPath(area, Brush.verticalGradient(listOf(color.copy(.26f), color.copy(0f))))
+            drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
+            last?.let {
+                drawCircle(color.copy(.26f), pad, it)
+                drawCircle(surface, 4.dp.toPx(), it)
+                drawCircle(color, 2.6.dp.toPx(), it)
+            }
         }
     }
 }
