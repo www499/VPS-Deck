@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -190,6 +191,77 @@ class DeckUiTest {
     private fun response(status: Int) =
         WebResourceResponse("text/html", "UTF-8", status, "Fixture", emptyMap(), null)
 
+    private fun panelView() = (compose.activity.window.decorView as ViewGroup)
+        .descendants.filterIsInstance<PanelView>().single()
+
+    @Test
+    @Config(shadows = [WorkerControllerShadow::class])
+    fun panelHttpErrorBeforePageStarted() {
+        val route = Route()
+        val server = Server(name = "面板", host = "panel.invalid", routeId = route.id,
+            panelEnabled = true, panelHttps = true)
+        val vm = fixture(Catalog(listOf(server), listOf(route)))
+        compose.runOnIdle { vm.openPanel(server) }
+        fun awaitEntry() = compose.waitUntil(5000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.panelEntry != null
+        }
+        awaitEntry()
+        val url = requireNotNull(vm.panelEntry).substringBefore("/_deck/") + "/app/"
+        val request = panelRequest(url)
+        compose.runOnIdle {
+            val view = panelView()
+            val client = view.webViewClient
+            client.onReceivedHttpError(view, request, response(404))
+            client.onPageStarted(view, url, null)
+        }
+        compose.onNodeWithText("服务端返回 HTTP 404").assertIsDisplayed()
+        compose.onNodeWithText("代理已连通，请核对面板路径或主机").assertIsDisplayed()
+        compose.runOnIdle {
+            val view = panelView()
+            view.webViewClient.onPageStarted(view, "${url}next", null)
+        }
+        compose.onNodeWithText("服务端返回 HTTP 404").assertDoesNotExist()
+        compose.runOnIdle {
+            val view = panelView()
+            view.webViewClient.onReceivedHttpError(view, request, response(429))
+        }
+        compose.onNodeWithText("代理已连通，请核对面板配置").assertIsDisplayed()
+        compose.runOnIdle { panelView().enter(requireNotNull(vm.panelEntry)) }
+        compose.onNodeWithText("服务端返回 HTTP 429").assertDoesNotExist()
+        compose.runOnIdle {
+            val view = panelView()
+            val local = response(502).apply { responseHeaders = mapOf(LOCAL_ERROR_HEADER to "1") }
+            view.webViewClient.onReceivedHttpError(view, request, local)
+        }
+        compose.onNodeWithText("服务端返回 HTTP 502").assertDoesNotExist()
+        compose.runOnIdle {
+            val view = panelView()
+            val denied = response(403).apply { responseHeaders = mapOf(LOCAL_ERROR_HEADER to "1") }
+            view.webViewClient.onReceivedHttpError(view, request, denied)
+        }
+        assertEquals(PanelErrorKind.DEVICE, vm.panelError?.kind)
+        compose.onNodeWithText("本机 WebView 异常").assertIsDisplayed()
+        compose.onNodeWithText("本机回环请求被拒绝（403）").assertIsDisplayed()
+        compose.onNodeWithText("重新连接").performClick()
+        awaitEntry()
+        compose.runOnIdle {
+            // Robolectric does not make HTTP requests. Deliver the bridge's typed callback directly.
+            val bridge = DeckVm::class.java.getDeclaredField("panelBridge")
+                .apply { isAccessible = true }.get(vm) as PanelBridge
+            @Suppress("UNCHECKED_CAST")
+            val fail = PanelBridge::class.java.getDeclaredField("onError")
+                .apply { isAccessible = true }.get(bridge) as (ConnectionFailure) -> Unit
+            fail(ConnectionFailure.Tls("请核对面板协议"))
+        }
+        assertEquals(PanelErrorKind.TLS, vm.panelError?.kind)
+        compose.onNodeWithText("HTTPS / TLS 握手失败").assertIsDisplayed()
+        compose.onNodeWithText("请核对面板协议").assertIsDisplayed()
+        compose.onNodeWithText("编辑配置").assertIsDisplayed()
+        compose.onNodeWithText("重新连接").assertIsDisplayed()
+        compose.runOnIdle { vm.closePanel() }
+    }
+
     @Test
     @Config(shadows = [WorkerControllerShadow::class])
     fun panelIsolation() {
@@ -316,35 +388,39 @@ class DeckUiTest {
         compose.onNodeWithText("https://server.invalid:2095/app/").assertIsDisplayed()
         compose.onNodeWithText("SOCKS5 · 本地代理").assertIsDisplayed()
         capture("panel")
-        val original = requireNotNull(vm.panelEntry) { vm.panelError.orEmpty() }
+        val original = requireNotNull(vm.panelEntry) { vm.panelError?.detail.orEmpty() }
         fun httpError(code: Int) = compose.runOnIdle {
-            val view = (compose.activity.window.decorView as ViewGroup)
-                .descendants.filterIsInstance<PanelView>().single()
+            val view = panelView()
             val request = panelRequest(original.substringBefore("/_deck/") + "/app/")
             view.webViewClient.onReceivedHttpError(view, request, response(code))
             view.webChromeClient?.onProgressChanged(view, 100)
         }
         httpError(401)
-        compose.onNodeWithText("HTTP 401").assertDoesNotExist()
+        compose.onNodeWithText("服务端返回 HTTP 401").assertDoesNotExist()
+        httpError(403)
+        compose.onNodeWithText("服务端返回 HTTP 403").assertIsDisplayed()
+        compose.onNodeWithText("代理已连通，面板拒绝访问").assertIsDisplayed()
         httpError(404)
-        compose.onNodeWithText("HTTP 404").assertIsDisplayed()
-        compose.onNodeWithText("请核对面板路径或主机").assertIsDisplayed()
+        compose.onNodeWithText("服务端返回 HTTP 404").assertIsDisplayed()
+        compose.onNodeWithText("代理已连通，请核对面板路径或主机").assertIsDisplayed()
         compose.onNodeWithText("编辑配置").assertIsDisplayed()
         compose.onNodeWithText("重新连接").assertIsDisplayed()
         capture("panel-http-error")
         compose.onNodeWithContentDescription("刷新面板").performClick()
-        compose.onNodeWithText("HTTP 404").assertDoesNotExist()
+        compose.onNodeWithText("服务端返回 HTTP 404").assertDoesNotExist()
         httpError(503)
-        compose.onNodeWithText("HTTP 503").assertIsDisplayed()
+        compose.onNodeWithText("服务端返回 HTTP 503").assertIsDisplayed()
+        compose.onNodeWithText("代理已连通，远程面板服务异常").assertIsDisplayed()
         compose.onNodeWithContentDescription("关闭提示").performClick()
-        compose.onNodeWithText("HTTP 503").assertDoesNotExist()
+        compose.onNodeWithText("服务端返回 HTTP 503").assertDoesNotExist()
         httpError(502)
+        compose.onNodeWithText("服务端返回 HTTP 502").assertIsDisplayed()
         compose.onNodeWithText("重新连接").performClick()
         compose.waitUntil(5000) {
             shadowOf(Looper.getMainLooper()).idle()
             vm.panelEntry != null && vm.panelEntry != original
         }
-        compose.onNodeWithText("HTTP 502").assertDoesNotExist()
+        compose.onNodeWithText("服务端返回 HTTP 502").assertDoesNotExist()
         val reconnected = vm.panelEntry
         compose.onNodeWithContentDescription("面板操作").performClick()
         compose.onNodeWithText("清除面板会话").performClick()
@@ -358,7 +434,9 @@ class DeckUiTest {
             vm.panelEntry == null && vm.panelError != null
         }
         capture("panel-error")
-        compose.onNodeWithText("面板连接已阻止").assertIsDisplayed()
+        assertEquals(PanelErrorKind.NETWORK, vm.panelError?.kind)
+        compose.onNodeWithText("网络或代理连接失败").assertIsDisplayed()
+        compose.onNodeWithText("网络已变化或不可用，已关闭连接").assertIsDisplayed()
         compose.runOnIdle { assertNull(vm.panelEntry) }
         compose.onNodeWithText("编辑配置").performClick()
         compose.onNodeWithText("显示名称").assertExists()
@@ -441,10 +519,72 @@ class DeckUiTest {
                 )
             )
             assertEquals(listOf("中文", "\u007f", "\r", "\u0003"), input)
+            assertEquals(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                terminal.layoutParams.width,
+            )
+            assertEquals(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                terminal.layoutParams.height,
+            )
             assertTrue(terminal.settings.blockNetworkLoads)
             assertFalse(terminal.settings.allowFileAccess)
             assertFalse(terminal.settings.allowContentAccess)
             terminal.release()
+            tab.close()
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun terminalInputVariants() {
+        compose.runOnIdle {
+            val tab = Terminal(ProxyGate { null }, Server(), null)
+            val terminal = dev.vpsdeck.terminal.TerminalView(compose.activity, tab)
+            val input = mutableListOf<String>()
+            var preedit = ""
+            terminal.onInput = { input += it }
+            terminal.onPreedit = { preedit = it }
+            val ime = terminal.onCreateInputConnection(android.view.inputmethod.EditorInfo())
+            if (Build.VERSION.SDK_INT >= 34) {
+                ime.setComposingText("zhong", 1, null)
+                assertTrue(ime.replaceText(0, 5, "中", 1, null))
+                assertEquals("", preedit)
+                ime.finishComposingText()
+                ime.commitText("文", 1, null)
+                assertEquals(listOf("中", "文"), input)
+                input.clear()
+            }
+            ime.setComposingText("ni", 1)
+            assertTrue(ime.sendKeyEvent(KeyEvent(0L, "你好", 0, 0)))
+            assertEquals("", preedit)
+            assertTrue(terminal.onKeyMultiple(KeyEvent.KEYCODE_UNKNOWN, 0, KeyEvent(0L, "世界", 0, 0)))
+            ime.commitText("！", 1)
+            ime.deleteSurroundingText(1, 1)
+            assertEquals(listOf("你好", "世界", "！", "\u007f", "\u001b[3~"), input)
+            input.clear()
+            ime.setComposingText("a🌏", 1)
+            ime.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+            assertEquals("a", preedit)
+            assertTrue(input.isEmpty())
+            ime.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            ime.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            ime.finishComposingText()
+            assertEquals(listOf("a", "\r"), input)
+            ime.setComposingText("草稿", 1)
+            ime.closeConnection()
+            assertEquals("", preedit)
+            assertFalse(ime.commitText("过期", 1))
+            assertEquals(listOf("a", "\r"), input)
+            val next = terminal.onCreateInputConnection(android.view.inputmethod.EditorInfo())
+            next.setComposingText("b🌏", 1)
+            next.deleteSurroundingText(1, 0)
+            assertEquals("b", preedit)
+            next.finishComposingText()
+            next.finishComposingText()
+            assertEquals(listOf("a", "\r", "b"), input)
+            terminal.release()
+            assertFalse(next.commitText("过期", 1))
             tab.close()
         }
     }

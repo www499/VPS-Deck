@@ -2,12 +2,14 @@ package dev.vpsdeck.terminal
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.util.Base64
 import android.view.*
 import android.view.inputmethod.*
 import android.webkit.*
+import androidx.annotation.RequiresApi
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import dev.vpsdeck.core.Keys
@@ -42,17 +44,22 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
     private val allowInitialDocument = AtomicBoolean(false)
     private var font = 14
     private var colors = DeckThemeId.TOKYO_NIGHT.resolve(false).terminal
-    private var pending = ""
+    private var inputConnection: TerminalInputConnection? = null
     private val ime
         get() = context.getSystemService(InputMethodManager::class.java)
 
     init {
+        layoutParams =
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
         setBackgroundColor(colors.background.toColorInt())
         isFocusable = true
         isFocusableInTouchMode = true
         isSaveEnabled = false
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        if (android.os.Build.VERSION.SDK_INT >= 30)
+        if (Build.VERSION.SDK_INT >= 30)
             importantForContentCapture = IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         settings.apply {
             javaScriptEnabled = true
@@ -204,9 +211,21 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
         transmit("snapshot")
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post { if (!dead && isAttachedToWindow) requestFocus() }
+    }
+
     fun showIme() {
+        if (dead) return
+        requestFocusFromTouch()
         requestFocus()
-        ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+        if (!ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)) {
+            post {
+                if (!dead && isAttachedToWindow && (hasFocus() || requestFocus()))
+                    ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
     }
 
     fun hideIme() {
@@ -227,6 +246,7 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
     }
 
     fun release() {
+        inputConnection?.closeConnection()
         main.cancel()
         runCatching { channel?.close() }
         channel = null
@@ -292,7 +312,10 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
         )
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) zooming = false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (!hasFocus()) requestFocusFromTouch()
+            zooming = false
+        }
         if (event.pointerCount > 1) zooming = true
         pinch.onTouchEvent(event)
         gesture.onTouchEvent(event)
@@ -300,11 +323,6 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
     }
 
     override fun onCheckIsTextEditor() = true
-
-    private fun compose(value: String) {
-        pending = value
-        onPreedit(value)
-    }
 
     private fun commitInput(text: String) {
         if (dead || text.isEmpty()) return
@@ -326,66 +344,115 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
                 EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         info.initialSelStart = 0
         info.initialSelEnd = 0
-        return object : BaseInputConnection(this, true) {
-            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                compose(text?.toString().orEmpty())
-                return true
-            }
-
-            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                compose("")
-                commitInput(text?.toString().orEmpty())
-                return true
-            }
-
-            override fun finishComposingText(): Boolean {
-                if (pending.isNotEmpty()) {
-                    val value = pending
-                    compose("")
-                    commitInput(value)
-                }
-                return true
-            }
-
-            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                if (pending.isNotEmpty())
-                    compose(pending.dropLast(beforeLength.coerceIn(0, pending.length)))
-                else {
-                    if (beforeLength > 0) onInput("\u007f".repeat(beforeLength.coerceAtMost(128)))
-                    if (afterLength > 0) onInput("\u001b[3~".repeat(afterLength.coerceAtMost(128)))
-                }
-                return true
-            }
-
-            override fun deleteSurroundingTextInCodePoints(
-                beforeLength: Int,
-                afterLength: Int,
-            ): Boolean {
-                if (pending.isEmpty()) return deleteSurroundingText(beforeLength, afterLength)
-                val count = beforeLength.coerceIn(0, pending.codePointCount(0, pending.length))
-                compose(pending.substring(0, pending.offsetByCodePoints(pending.length, -count)))
-                return true
-            }
-
-            override fun performEditorAction(actionCode: Int): Boolean {
-                finishComposingText()
-                onInput("\r")
-                return true
-            }
-
-            override fun sendKeyEvent(event: KeyEvent): Boolean {
-                if (event.action == KeyEvent.ACTION_DOWN) return hardware(event)
-                return true
-            }
-
-            override fun performPrivateCommand(action: String?, data: Bundle?) = false
-        }
+        inputConnection?.closeConnection()
+        return TerminalInputConnection().also { inputConnection = it }
     }
+
+    private inner class TerminalInputConnection : BaseInputConnection(this@TerminalView, false) {
+        private var pending = ""
+        private val active get() = !dead && inputConnection === this
+
+        private fun compose(value: String) {
+            pending = value
+            onPreedit(value)
+        }
+
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            if (!active) return false
+            compose(text?.toString().orEmpty())
+            return true
+        }
+
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            if (!active) return false
+            compose("")
+            commitInput(text?.toString().orEmpty())
+            return true
+        }
+
+        @RequiresApi(34)
+        override fun replaceText(
+            start: Int, end: Int, text: CharSequence, newCursorPosition: Int,
+            textAttribute: TextAttribute?,
+        ) = commitText(text, newCursorPosition)
+
+        override fun finishComposingText(): Boolean {
+            if (!active) return false
+            return pending.isEmpty() || commitText(pending, 1)
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            if (!active) return false
+            if (pending.isNotEmpty()) {
+                var end = pending.length - beforeLength.coerceIn(0, pending.length)
+                if (end > 0 && pending[end - 1].isHighSurrogate()) end--
+                compose(pending.take(end))
+            } else {
+                if (beforeLength > 0) onInput("\u007f".repeat(beforeLength.coerceAtMost(128)))
+                if (afterLength > 0) onInput("\u001b[3~".repeat(afterLength.coerceAtMost(128)))
+            }
+            return true
+        }
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+            if (!active) return false
+            if (pending.isEmpty()) return deleteSurroundingText(beforeLength, afterLength)
+            val count = beforeLength.coerceIn(0, pending.codePointCount(0, pending.length))
+            compose(pending.take(pending.offsetByCodePoints(pending.length, -count)))
+            return true
+        }
+
+        override fun performEditorAction(actionCode: Int): Boolean {
+            if (!finishComposingText()) return false
+            onInput("\r")
+            return true
+        }
+
+        fun backspacePreedit() = pending.isNotEmpty() && deleteSurroundingTextInCodePoints(1, 0)
+
+        @Suppress("DEPRECATION")
+        override fun sendKeyEvent(event: KeyEvent): Boolean {
+            if (!active) return false
+            return when (event.action) {
+                KeyEvent.ACTION_DOWN -> hardware(event)
+                KeyEvent.ACTION_MULTIPLE -> multiple(event)
+                else -> true
+            }
+        }
+
+        override fun closeConnection() {
+            if (inputConnection !== this) return
+            // BaseInputConnection.closeConnection calls finishComposingText. Never send a draft on detach.
+            inputConnection = null
+            if (pending.isNotEmpty()) compose("")
+            super.closeConnection()
+        }
+
+        override fun performPrivateCommand(action: String?, data: Bundle?) = false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun multiple(event: KeyEvent): Boolean {
+        val text = event.characters?.takeIf { it.isNotEmpty() } ?: return false
+        val connection = inputConnection
+        if (connection != null) return connection.commitText(text, 1)
+        commitInput(text)
+        return true
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean =
+        multiple(event) || super.onKeyMultiple(keyCode, repeatCount, event)
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
         hardware(event) || super.onKeyDown(keyCode, event)
 
     private fun hardware(event: KeyEvent): Boolean {
+        if (dead) return false
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> inputConnection?.finishComposingText()
+            KeyEvent.KEYCODE_DEL -> if (inputConnection?.backspacePreedit() == true) return true
+        }
         val text =
             when (val k = event.keyCode) {
                 KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) "\u001b[Z" else "\t"

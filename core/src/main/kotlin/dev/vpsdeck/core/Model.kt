@@ -150,6 +150,10 @@ sealed class ConnectionFailure(message: String) : Exception(message) {
 
     class Proxy(reason: String) : ConnectionFailure(reason)
 
+    class Tls(reason: String) : ConnectionFailure(reason)
+
+    class Device(reason: String) : ConnectionFailure(reason)
+
     class Trust(val observed: String, val changed: Boolean) :
         ConnectionFailure(if (changed) "主机指纹改变，必须重新核实" else "需要核实主机指纹")
 

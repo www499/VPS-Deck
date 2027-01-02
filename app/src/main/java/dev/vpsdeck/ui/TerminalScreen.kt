@@ -190,7 +190,7 @@ private fun ColumnScope.SessionPane(vm: DeckVm, tab: Terminal, s: Server, keyboa
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Hint("无法加载本地终端，请启用或更新系统 Android WebView。当前连接状态见标签栏。", DeckColors.amber)
+                Hint("本机 WebView 终端加载失败", DeckColors.amber)
                 OutlinedButton(onClick = { rendererFailed = false }) { Text("重新加载终端") }
             }
         } else if (ready)

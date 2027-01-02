@@ -16,7 +16,7 @@ class PanelBridge(
     private val server: Server,
     private val route: Route,
     private val onTrustIssue: (ConnectionFailure.Trust) -> Unit = {},
-    private val onError: (String) -> Unit = {},
+    private val onError: (ConnectionFailure) -> Unit = {},
 ) : Closeable {
     private val workers = ThreadPoolExecutor(
         12, 16, 30, TimeUnit.SECONDS, LinkedBlockingQueue(256),
@@ -48,8 +48,12 @@ class PanelBridge(
         require(server.routeId.isNotBlank() && server.routeId == route.id) { "尚未关联有效代理" }
         route.validate()
         generation = gate.Registration {
-            close()
-            onError(ConnectionFailure.Network().message.orEmpty())
+            // Queue the network cause before closing loopback can trigger a WebView load error.
+            try {
+                onError(ConnectionFailure.Network())
+            } finally {
+                close()
+            }
         }
         try {
             val socket = ServerSocket(0, 64, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
@@ -90,7 +94,7 @@ class PanelBridge(
         } catch (_: IOException) {
             if (!closed) {
                 close()
-                onError("本地面板连接已关闭")
+                onError(ConnectionFailure.Device("本机回环监听已关闭"))
             }
         }
     }
@@ -217,15 +221,13 @@ class PanelBridge(
             if (closed || committed) return
             if (!authorized) return output.deny()
             if (e is TooLarge) return output.error("413 Content Too Large", "请求过大")
-            val message = when (e) {
-                is ConnectionFailure.Trust -> "面板证书未通过核验"
-                is ConnectionFailure -> e.message.orEmpty()
-                else -> "面板未响应或响应无效"
-            }
+            val failure = e as? ConnectionFailure ?: ConnectionFailure.Proxy("面板未响应或响应无效")
+            val message = if (failure is ConnectionFailure.Trust) "面板证书未通过核验"
+                else failure.message.orEmpty()
             try {
                 output.error("502 Bad Gateway", message)
             } finally {
-                if (e is ConnectionFailure.Trust) onTrustIssue(e) else onError(message)
+                if (failure is ConnectionFailure.Trust) onTrustIssue(failure) else onError(failure)
             }
         } finally {
             attempt?.let {
@@ -277,7 +279,7 @@ class PanelBridge(
 
     private fun OutputStream.error(status: String, message: String) {
         val data = message.toByteArray()
-        send("HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\n" + csp +
+        send("HTTP/1.1 $status\r\n$LOCAL_ERROR_HEADER: 1\r\nContent-Type: text/plain; charset=utf-8\r\n" + csp +
             "Cache-Control: no-store\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n")
         write(data)
     }
@@ -302,6 +304,8 @@ class PanelBridge(
     }
 }
 
+// Only bridge-generated errors carry this header. A remote 502 must remain distinguishable.
+const val LOCAL_ERROR_HEADER = "X-VpsDeck-Local-Error"
 private const val LIMIT = 16L * 1024 * 1024
 private const val COOKIE = "__vpsdeck_bridge"
 private val METHODS = setOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
@@ -313,6 +317,7 @@ private val HOP = setOf(
 )
 // Keep origin-wide settings, speculative requests and bridge-owned policies off loopback.
 private val BLOCKED_RESPONSE_HEADERS = setOf(
+    LOCAL_ERROR_HEADER.lowercase(),
     "strict-transport-security", "alt-svc", "link", "refresh", "speculation-rules",
     "content-security-policy", "content-security-policy-report-only", "report-to", "nel",
     "reporting-endpoints", "clear-site-data", "x-frame-options", "permissions-policy",

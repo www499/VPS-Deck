@@ -9,8 +9,14 @@
     linkHandler:{activate(){},allowNonHttpProtocols:false}
   });
   const host = document.getElementById('term');
+  let attached=false;
   host.style.visibility='hidden';
-  const reveal=()=>host.style.visibility='visible';
+  const reveal=()=>{
+    if(host.style.visibility==='hidden'){
+      host.style.visibility='visible';
+      if(attached)term.focus();
+    }
+  };
   setTimeout(reveal,250);
   term.open(host);
   // No clipboard, title, window actions, bells, or navigation from server output.
@@ -25,7 +31,12 @@
     if(!w||!h)return;
     const cols=Math.min(512,Math.max(2,Math.floor((host.clientWidth-4)/w)));
     const rows=Math.min(256,Math.max(1,Math.floor((host.clientHeight-2)/h)));
-    if(cols!==term.cols || rows!==term.rows) term.resize(cols,rows);
+    if(cols!==term.cols || rows!==term.rows){
+      term.resize(cols,rows);
+      term.scrollToBottom();
+      // xterm can restore the old viewport while laying out the resized rows.
+      requestAnimationFrame(()=>term.scrollToBottom());
+    }
     post('size',[term.cols,term.rows]);
   }
   term.onData(text=>{ if(!silent)post('send',text); });
@@ -41,7 +52,6 @@
     }
     post('text',all.trimEnd().slice(-120000));
   }
-  let attached=false;
   window.addEventListener('message', ev=>{
     if(attached || ev.data!=='attach'||ev.ports.length!==1)return;
     attached=true;port=ev.ports[0];
@@ -75,6 +85,7 @@
         case 'scroll':term.scrollLines(m.data);break;
         case 'bottom':term.scrollToBottom();break;
         case 'key':{
+          term.focus();
           let text=m.data;
           if(term.modes.applicationCursorKeysMode && /^\x1b\[[ABCDHF]$/.test(text))text='\x1bO'+text.slice(2);
           post('send',text);
@@ -85,7 +96,7 @@
         case 'snapshot':snapshot();break;
       }
     };
-    fit();post('ready');
+    fit();post('ready');term.focus();
   });
   new ResizeObserver(()=>requestAnimationFrame(fit)).observe(host);
 })();

@@ -1,5 +1,6 @@
 package dev.vpsdeck.ui
 
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -15,6 +16,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import dev.vpsdeck.DeckVm
+import dev.vpsdeck.PanelErrorKind
 import dev.vpsdeck.core.*
 import dev.vpsdeck.terminal.PanelView
 
@@ -67,7 +69,6 @@ fun PanelScreen(vm: DeckVm) {
                 )
             }
             Action(Glyph.Refresh, "刷新面板") {
-                httpStatus = null
                 web?.reload() ?: reconnect()
             }
             Box {
@@ -112,9 +113,14 @@ fun PanelScreen(vm: DeckVm) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-                    Text("HTTP $status", color = DeckColors.label(DeckColors.amber),
+                    Text("服务端返回 HTTP $status", color = DeckColors.label(DeckColors.amber),
                         fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Hint(if (status >= 500) "请检查面板服务" else "请核对面板路径或主机")
+                    Hint(when (status) {
+                        404 -> "代理已连通，请核对面板路径或主机"
+                        403 -> "代理已连通，面板拒绝访问"
+                        in 500..599 -> "代理已连通，远程面板服务异常"
+                        else -> "代理已连通，请核对面板配置"
+                    })
                 }
                 TextButton(onClick = edit) { Text("编辑配置") }
                 TextButton(onClick = reconnect) { Text("重新连接") }
@@ -126,10 +132,16 @@ fun PanelScreen(vm: DeckVm) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
                     Panel {
                         IconBadge(Glyph.Shield, DeckColors.amber)
-                        Text("面板连接已阻止", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                        Hint(error, DeckColors.danger)
+                        val title = when (error.kind) {
+                            PanelErrorKind.DEVICE -> "本机 WebView 异常"
+                            PanelErrorKind.NETWORK -> "网络或代理连接失败"
+                            PanelErrorKind.TLS -> "HTTPS / TLS 握手失败"
+                        }
+                        Text(title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Hint(error.detail, DeckColors.danger)
                         Primary("重新连接", Modifier.fillMaxWidth(), run = reconnect)
-                        TextButton(onClick = edit, modifier = Modifier.fillMaxWidth()) { Text("编辑配置") }
+                        if (error.kind != PanelErrorKind.DEVICE)
+                            TextButton(onClick = edit, modifier = Modifier.fillMaxWidth()) { Text("编辑配置") }
                     }
                 }
             } else if (entry != null) {
@@ -138,12 +150,17 @@ fun PanelScreen(vm: DeckVm) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { context ->
-                            val holder = FrameLayout(context)
+                            val holder = FrameLayout(context).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                            }
                             try {
                                 val view = PanelView(
                                     context, entry.toUri().port,
                                     blocked = { vm.notice("已阻止面板访问外部地址") },
-                                    failed = { vm.panelFailed(entry) },
+                                    failed = { vm.panelFailed(entry, it) },
                                     progress = { progress = it },
                                     httpError = { status -> httpStatus = status.takeUnless { it == 401 } },
                                     pageStarted = { httpStatus = null },
@@ -155,7 +172,7 @@ fun PanelScreen(vm: DeckVm) {
                                     view.enter(entry)
                                 } else view.release()
                             } catch (_: Exception) {
-                                holder.post { vm.panelFailed(entry) }
+                                holder.post { vm.panelFailed(entry, "WebView 初始化失败") }
                             }
                             holder
                         },
@@ -163,7 +180,7 @@ fun PanelScreen(vm: DeckVm) {
                     )
                 }
             }
-            if (error == null && progress < 100) {
+            if (error == null && vm.panelTrust == null && progress < 100) {
                 if (progress == 0 && httpStatus == null) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,

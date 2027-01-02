@@ -4,6 +4,7 @@ import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -134,9 +135,13 @@ class ProxyGate(private val network: () -> Long?) {
                     }
                     socket = s
                 }
+                val timedOut = AtomicBoolean()
                 val deadline =
                     deadlines.schedule(
-                        { runCatching { s.close() } },
+                        {
+                            timedOut.set(true)
+                            runCatching { s.close() }
+                        },
                         timeoutMs.toLong(),
                         TimeUnit.MILLISECONDS,
                     )
@@ -154,6 +159,9 @@ class ProxyGate(private val network: () -> Long?) {
                     check()
                     if (s.isClosed) throw SocketTimeoutException()
                     return s
+                } catch (e: IOException) {
+                    if (timedOut.get()) throw SocketTimeoutException()
+                    throw e
                 } finally {
                     deadline.cancel(false)
                 }
@@ -165,6 +173,7 @@ class ProxyGate(private val network: () -> Long?) {
                     e is ConnectionFailure -> e
                     e is IllegalArgumentException -> ConnectionFailure.Blocked(e.message ?: "配置不完整")
                     e is SocketTimeoutException -> ConnectionFailure.Proxy("代理连接超时")
+                    e is ConnectException -> ConnectionFailure.Proxy("代理端口拒绝连接")
                     else -> ConnectionFailure.Proxy("代理未响应或隧道被关闭")
                 }
             }
@@ -208,8 +217,8 @@ class ProxyGate(private val network: () -> Long?) {
             } catch (e: Exception) {
                 val stopped = cancelled
                 close()
-                if (stopped) throw ConnectionFailure.Network()
-                throw verifier?.issue ?: ConnectionFailure.Proxy("面板 TLS 握手失败")
+                if (stopped || e is ConnectionFailure.Network) throw ConnectionFailure.Network()
+                throw verifier?.issue ?: ConnectionFailure.Tls("面板 TLS 握手失败（如面板为 HTTP 请切换协议）")
             } finally {
                 deadline.cancel(false)
             }

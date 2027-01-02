@@ -20,6 +20,10 @@ enum class Page(val title: String) {
     SETTINGS("设置"),
 }
 
+enum class PanelErrorKind { DEVICE, NETWORK, TLS }
+
+data class PanelIssue(val kind: PanelErrorKind, val detail: String)
+
 class DeckVm(app: Application) : AndroidViewModel(app) {
     private val deck = app as DeckApp
     private val mutex = Mutex()
@@ -116,7 +120,7 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
         private set
     var panelTrust by mutableStateOf<Pair<Server, ConnectionFailure.Trust>?>(null)
         private set
-    var panelError by mutableStateOf<String?>(null)
+    var panelError by mutableStateOf<PanelIssue?>(null)
         private set
     var panelEntry by mutableStateOf<String?>(null)
         private set
@@ -133,22 +137,30 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
         panelServerId = current.id
         val route = catalog?.routes?.singleOrNull { it.id == current.routeId }
         if (route == null) {
-            panelError = "尚未关联有效代理"
+            panelError = PanelIssue(PanelErrorKind.NETWORK, "尚未关联有效代理")
             return
         }
         lateinit var bridge: PanelBridge
-        fun fail(message: String, trust: ConnectionFailure.Trust? = null) {
+        fun fail(failure: ConnectionFailure) {
             viewModelScope.launch {
                 if (panelBridge !== bridge) return@launch
                 releasePanel()
-                panelError = message
-                if (trust != null) panelTrust = current to trust
+                if (failure is ConnectionFailure.Trust) {
+                    panelTrust = current to failure
+                    return@launch
+                }
+                val kind = when (failure) {
+                    is ConnectionFailure.Device -> PanelErrorKind.DEVICE
+                    is ConnectionFailure.Tls -> PanelErrorKind.TLS
+                    else -> PanelErrorKind.NETWORK
+                }
+                panelError = PanelIssue(kind, failure.message.orEmpty())
             }
         }
         bridge = PanelBridge(
             deck.gate, current, route,
-            onTrustIssue = { fail("面板证书未通过核验", it) },
-            onError = { fail(it) },
+            onTrustIssue = ::fail,
+            onError = ::fail,
         )
         panelBridge = bridge
         viewModelScope.launch {
@@ -159,7 +171,7 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
                 bridge.close()
                 throw e
             } catch (_: Exception) {
-                fail("无法启动面板，请检查代理与面板配置")
+                fail(ConnectionFailure.Device("无法启动本机回环监听，请检查本地端口"))
             }
         }
     }
@@ -170,10 +182,10 @@ class DeckVm(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    fun panelFailed(entry: String) {
+    fun panelFailed(entry: String, detail: String) {
         if (panelEntry != entry) return
         releasePanel()
-        panelError = "面板加载失败，请重新连接"
+        panelError = PanelIssue(PanelErrorKind.DEVICE, detail)
     }
 
     private fun releasePanel() {

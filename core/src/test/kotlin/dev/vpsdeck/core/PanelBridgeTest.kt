@@ -126,6 +126,8 @@ class PanelBridgeTest {
                         "X-Frame-Options: discard\r\nLink: discard\r\nRefresh: discard\r\n" +
                         "Cache-Control: discard\r\nContent-Length: 2\r\n\r\nok")
                     "/missing" -> peer.send("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                    "/bad-gateway" -> peer.send("HTTP/1.1 502 Bad Gateway\r\n" +
+                        "x-vpsdeck-local-error: 1\r\nContent-Length: 0\r\n\r\n")
                     "/app/auth/start" -> peer.send("HTTP/1.1 302 Found\r\nLocation: ../home?a=%2F#top\r\n\r\n")
                     "/app/home?a=1" -> peer.send("HTTP/1.1 302 Found\r\nLocation: ?b=2#tab\r\n\r\n")
                     "/app/home?b=2" -> peer.send("HTTP/1.1 302 Found\r\nLocation: #tab\r\n\r\n")
@@ -254,6 +256,9 @@ class PanelBridgeTest {
                 assertTrue(missing.startsWith("HTTP/1.1 404 Not Found\r\n"))
                 assertTrue(missing.contains("Content-Length: 0\r\n"))
                 assertTrue(missing.endsWith("\r\n\r\n"))
+                val gateway = bridge.request("/bad-gateway", cookie)
+                assertTrue(gateway.startsWith("HTTP/1.1 502"))
+                assertFalse(gateway.contains(LOCAL_ERROR_HEADER, ignoreCase = true))
             }
         }
     }
@@ -336,16 +341,46 @@ class PanelBridgeTest {
         Lab(Mode.CONNECT).use { lab ->
             val unavailable = ServerSocket(0, 1, loop).use { lab.route.copy(port = it.localPort) }
             for (g in listOf(gate, ProxyGate { null })) {
-                val errors = LinkedBlockingQueue<String>()
+                val errors = LinkedBlockingQueue<ConnectionFailure>()
                 PanelBridge(g, lab.server, unavailable, onError = { errors.add(it) }).use { bridge ->
                     val cookie = bridge.enter()
                     val response = bridge.request("/app/", cookie)
                     assertTrue(response.startsWith("HTTP/1.1 502"))
                     assertFalse(response.contains(cookie))
-                    assertNotNull(errors.poll(2, TimeUnit.SECONDS))
+                    val failure = errors.poll(2, TimeUnit.SECONDS)
+                    if (g === gate) assertTrue(failure is ConnectionFailure.Proxy)
+                    else assertTrue(failure is ConnectionFailure.Network)
                     assertTrue(lab.requests.isEmpty())
                     assertEquals(0, g.count())
                 }
+            }
+        }
+    }
+
+    @Test
+    fun plainHttpAfterConnectIsTlsFailure() {
+        ServerSocket(0, 1, loop).use { proxy ->
+            val route = Route(mode = Mode.CONNECT, port = proxy.localPort)
+            val server = Server(host = "panel.invalid", panelEnabled = true,
+                panelHttps = true, routeId = route.id)
+            val errors = LinkedBlockingQueue<ConnectionFailure>()
+            val peer = CompletableFuture.runAsync {
+                proxy.accept().use { client ->
+                    client.soTimeout = 5000
+                    val input = client.getInputStream()
+                    assertTrue(input.head().startsWith("CONNECT panel.invalid:2095 "))
+                    client.send("HTTP/1.1 200 OK\r\n\r\n")
+                    assertEquals(22, input.read()) // TLS handshake record
+                    client.send("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                }
+            }
+            PanelBridge(gate, server, route, onError = { errors.add(it) }).use { bridge ->
+                val response = bridge.request("/app/", bridge.enter())
+                peer.get(5, TimeUnit.SECONDS)
+                assertTrue(response.startsWith("HTTP/1.1 502"))
+                assertTrue(response.contains("$LOCAL_ERROR_HEADER: 1"))
+                assertTrue(errors.poll(2, TimeUnit.SECONDS) is ConnectionFailure.Tls)
+                assertEquals(0, gate.count())
             }
         }
     }
