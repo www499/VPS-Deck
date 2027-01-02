@@ -207,6 +207,35 @@ class DeckUiTest {
     }
 
     @Test
+    fun terminalDocumentInterception() {
+        compose.runOnIdle {
+            val tab = Terminal(ProxyGate { null }, Server(), null)
+            val view = dev.vpsdeck.terminal.TerminalView(compose.activity, tab)
+            val client = view.webViewClient
+            fun req(address: String, mainFrame: Boolean = true, method: String = "GET") =
+                object : android.webkit.WebResourceRequest {
+                    override fun getUrl() = android.net.Uri.parse(address)
+                    override fun isForMainFrame() = mainFrame
+                    override fun isRedirect() = false
+                    override fun hasGesture() = false
+                    override fun getMethod() = method
+                    override fun getRequestHeaders() = emptyMap<String, String>()
+                }
+            val flag = dev.vpsdeck.terminal.TerminalView::class.java
+                .getDeclaredField("allowInitialDocument")
+                .apply { isAccessible = true }
+                .get(view) as java.util.concurrent.atomic.AtomicBoolean
+            flag.set(true)
+            assertEquals(403, client.shouldInterceptRequest(view, req("https://example.invalid/"))?.statusCode)
+            assertEquals(403, client.shouldInterceptRequest(view, req("data:text/html;charset=utf-8;base64,", mainFrame = false))?.statusCode)
+            assertNull(client.shouldInterceptRequest(view, req("data:text/html;charset=utf-8;base64,")))
+            assertEquals(403, client.shouldInterceptRequest(view, req("data:text/html;charset=utf-8;base64,"))?.statusCode)
+            view.release()
+            tab.close()
+        }
+    }
+
+    @Test
     @Config(shadows = [WorkerControllerShadow::class])
     fun suiPanelFlow() {
         val route = Route()

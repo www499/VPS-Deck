@@ -15,6 +15,7 @@ import dev.vpsdeck.core.Terminal
 import dev.vpsdeck.ui.DeckThemeId
 import dev.vpsdeck.ui.TerminalPalette
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -38,6 +39,7 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
     private var awaiting = false
     private var ready = false
     private var dead = false
+    private val allowInitialDocument = AtomicBoolean(false)
     private var font = 14
     private var colors = DeckThemeId.TOKYO_NIGHT.resolve(false).terminal
     private var pending = ""
@@ -80,8 +82,19 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                     true
 
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                    WebResourceResponse(
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): WebResourceResponse? {
+                    if (
+                        request.isForMainFrame &&
+                            request.method == "GET" &&
+                            request.url.toString().startsWith("data:text/html;") &&
+                            allowInitialDocument.compareAndSet(true, false)
+                    ) {
+                        return null
+                    }
+                    return WebResourceResponse(
                         "text/plain",
                         "UTF-8",
                         403,
@@ -89,8 +102,10 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
                         emptyMap(),
                         ByteArrayInputStream(ByteArray(0)),
                     )
+                }
 
                 override fun onPageFinished(view: WebView, url: String?) {
+                    allowInitialDocument.set(false)
                     if (channel != null || dead || url != ORIGIN) return
                     val pair = createWebMessageChannel()
                     channel = pair[0]
@@ -119,6 +134,7 @@ class TerminalView(context: Context, private val tab: Terminal) : WebView(contex
         main.launch {
             try {
                 val html = withContext(Dispatchers.IO) { document(context.applicationContext) }
+                allowInitialDocument.set(true)
                 loadDataWithBaseURL(ORIGIN, html, "text/html", "utf-8", ORIGIN)
                 delay(9000)
                 if (!ready) onRenderFailure()
