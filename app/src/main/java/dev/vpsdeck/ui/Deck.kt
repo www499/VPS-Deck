@@ -18,8 +18,6 @@ import androidx.compose.ui.unit.*
 import dev.vpsdeck.*
 import dev.vpsdeck.core.*
 
-const val EXIT_NOTE = "实际代理出口未经验证。外部客户端的 DIRECT 分流规则可能直接访问目标，请核对该客户端的出站规则。"
-
 @Composable
 fun Deck(vm: DeckVm, authenticate: (Boolean) -> Unit) {
     val catalog = vm.catalog
@@ -151,8 +149,6 @@ private fun Locked(vm: DeckVm, auth: (Boolean) -> Unit) {
         }
         Spacer(Modifier.height(18.dp))
         Text("VPS Deck", fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
-        Spacer(Modifier.height(8.dp))
-        Hint("私有终端与服务器管理")
         Spacer(Modifier.height(32.dp))
         if (vm.lockMessage.isNotEmpty()) {
             Hint(vm.lockMessage, DeckColors.amber)
@@ -166,17 +162,7 @@ private fun Locked(vm: DeckVm, auth: (Boolean) -> Unit) {
             auth(false)
         }
         TextButton(enabled = !vm.busy, onClick = { auth(true) }) { Text("使用系统锁屏密码") }
-        Spacer(Modifier.height(36.dp))
-        Row(
-            Modifier.background(DeckColors.surface, CircleShape)
-                .border(1.dp, DeckColors.hair, CircleShape)
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Mark(Glyph.Lock, DeckColors.muted, 15)
-            Hint("凭据仅保存在此设备")
-        }
+        Spacer(Modifier.height(24.dp))
         TextButton(onClick = { reset = true }, enabled = !vm.busy) {
             Text("重置本机数据", fontSize = 12.sp, color = DeckColors.mutedText)
         }
@@ -192,7 +178,7 @@ fun WipeDialog(vm: DeckVm, dismiss: () -> Unit) {
         title = { Text("清除全部本地数据？") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Hint("将断开会话并永久删除服务器、凭据、主机指纹、代理、快捷命令和密钥。远程文件不受影响。", DeckColors.danger)
+                Hint("将清除本机全部服务器、凭据、代理与密钥，不影响远程主机。", DeckColors.danger)
                 Field("输入「清除」确认", text) { text = it }
             }
         },

@@ -59,7 +59,6 @@ fun ColumnScope.ManagementList(
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Field(if (docker) "搜索容器或镜像" else "搜索服务或描述", filter) { filter = it }
-        Hint((if (docker) "本机 Docker 套接字" else "systemd 系统服务") + " · " + server.user + " · 不自动提权")
         if (error.isNotEmpty()) Hint(error, DeckColors.danger)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     }

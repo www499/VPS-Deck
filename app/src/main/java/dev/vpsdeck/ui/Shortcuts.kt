@@ -17,7 +17,7 @@ fun ShortcutList(vm: DeckVm, run: ((String) -> Unit)? = null) {
     var delete by remember { mutableStateOf<Int?>(null) }
     var execute by remember { mutableStateOf<Shortcut?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (shortcuts.isEmpty()) Hint("可保存常用的单行命令。请勿在命令里填写密码或令牌。")
+        if (shortcuts.isEmpty()) Hint("暂无快捷命令")
         shortcuts.forEachIndexed { index, shortcut ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -59,7 +59,6 @@ fun ShortcutList(vm: DeckVm, run: ((String) -> Unit)? = null) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field("名称", title) { title = it }
                     Field("命令", cmd) { cmd = it }
-                    Hint("保存到本机加密目录。每次执行前都需要确认。")
                 }
             },
             confirmButton = {
@@ -109,7 +108,6 @@ fun ShortcutList(vm: DeckVm, run: ((String) -> Unit)? = null) {
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Hint("确认当前终端位于预期的 Shell 提示符，命令会原样发送。", DeckColors.amber)
                     Text(
                         item.command,
                         Modifier.fillMaxWidth().background(DeckColors.surfaceSubtle, ControlShape).padding(12.dp),

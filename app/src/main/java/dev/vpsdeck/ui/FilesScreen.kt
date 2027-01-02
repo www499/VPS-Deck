@@ -81,7 +81,7 @@ private class Browser(
         ask =
             Ask(
                 "搜索所有子目录？",
-                root + "\n查找包含「" + query + "」的名称。最多读取 128 个目录、5000 项，显示前 200 个结果。不跟随符号链接。",
+                root + "\n查找包含「" + query + "」的名称，最多显示 200 个结果。",
                 "搜索",
             ) {
                 stopSearch = false
@@ -148,7 +148,7 @@ private class Browser(
 
     fun rename(item: Item) {
         input =
-            Input("重命名或移动", "新绝对路径", item.path, "可修改目录或文件名。不会主动覆盖同名目标。") { path ->
+            Input("重命名或移动", "新绝对路径", item.path, "不会覆盖同名目标。") { path ->
                 Paths.absolute(path)
                 ask =
                     Ask("移动项目？", item.path + "\n→ " + path, "移动") {
@@ -179,7 +179,7 @@ private class Browser(
                 Input(
                     "递归删除",
                     "输入目录名确认",
-                    detail = "永久删除 " + item.path + " 和其中所有内容，不跟随符号链接。中断可能只删除部分内容。",
+                    detail = "永久删除 " + item.path + " 及其内容，不跟随符号链接。",
                 ) { name ->
                     if (name != item.name) throw FileProblem("目录名不一致")
                     ask =
@@ -250,8 +250,7 @@ private class Browser(
                             ask =
                                 Ask(
                                     if (found == null) "确认上传？" else "覆盖远程文件？",
-                                    dest +
-                                        if (found != null) "\n将替换原文件。所有者、扩展属性和 ACL 可能改变。" else "",
+                                    dest + if (found != null) "\n将替换原文件。" else "",
                                     if (found == null) "上传" else "覆盖",
                                     found != null,
                                 ) {
@@ -297,9 +296,7 @@ private class Browser(
         ask =
             Ask(
                 "确认覆盖远程文件？",
-                doc.path +
-                    (if (doc.backup) "\n先保存一份 .bak 备份。" else "\n未启用备份。") +
-                    "\n通过临时文件替换，所有者、扩展属性及 ACL 可能改变。",
+                doc.path + if (doc.backup) "\n保存前生成 .bak 备份。" else "\n未启用备份。",
                 "保存",
                 true,
             ) {
@@ -401,7 +398,7 @@ fun FilesScreen(vm: DeckVm) {
         if (editor == null) {
             Directory(b, { pick.launch(arrayOf("*/*")) }) { item ->
                 b.ask =
-                    Ask("下载文件？", item.path + "\n将由系统选择保存位置，请检查是否有同名文件。", "选择位置") {
+                    Ask("下载文件？", item.path + "\n由系统选择保存位置。", "选择位置") {
                         b.pendingDownload = item
                         destination.launch(item.name)
                     }
@@ -606,7 +603,7 @@ private fun ColumnScope.Directory(b: Browser, pick: () -> Unit, download: (Item)
         }
     }
     Hint(
-        "SFTP   /   " + visible.size + " 项" + if (!b.hidden) "   ·   不显示点文件" else "",
+        visible.size.toString() + " 项",
         DeckColors.muted,
         Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
     )

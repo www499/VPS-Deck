@@ -110,21 +110,8 @@ fun Servers(vm: DeckVm) {
                 }
                 if (results.isEmpty()) item { Hint("没有匹配的服务器") }
                 items(results, key = { it.id }) { item -> ServerCard(vm, item) }
-                item { ExitNotice() }
             }
         }
-    }
-}
-
-@Composable
-fun ExitNotice() {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Mark(Glyph.Shield, DeckColors.amber, 17)
-        Hint(EXIT_NOTE)
     }
 }
 
@@ -145,10 +132,6 @@ private fun GettingStarted(vm: DeckVm) {
                 if (first) "先配置代理" else "添加第一台服务器",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
-            )
-            Hint(
-                if (first) "只通过指定代理建立 SSH 隧道。没有可用代理时，所有连接都会被阻止。"
-                else "已配置 " + routes.first().name + "。保存服务器后，首次连接需要核对 SSH 指纹。"
             )
             HorizontalDivider(color = DeckColors.hair)
             listOf("设置代理", "添加服务器", "核对指纹并登录").forEachIndexed { i, t ->
@@ -180,7 +163,6 @@ private fun GettingStarted(vm: DeckVm) {
             }
             if (!first) TextButton(onClick = { vm.page = Page.SETTINGS }) { Text("管理代理") }
         }
-        ExitNotice()
     }
 }
 

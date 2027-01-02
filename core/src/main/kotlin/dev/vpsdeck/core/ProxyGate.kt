@@ -196,6 +196,7 @@ class ProxyGate(private val network: () -> Long?) {
                 tls.enabledProtocols =
                     tls.supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
                 tls.sslParameters = tls.sslParameters.apply {
+                    applicationProtocols = arrayOf("http/1.1")
                     if (target.literal == null) serverNames = listOf(SNIHostName(peer))
                     if (pinnedCertSha256.isEmpty()) endpointIdentificationAlgorithm = "HTTPS"
                 }

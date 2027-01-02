@@ -60,16 +60,13 @@ fun Settings(vm: DeckVm) {
                     Mark(Glyph.Add, DeckColors.accent, 19)
                     Text("  添加代理")
                 }
-                ExitNotice()
-                Hint(Route.VPN_REASON)
             }
             Section("终端")
             Panel {
                 Toggle(
                     "解锁后自动连接",
                     opts.auto,
-                    vm.catalog!!.servers.firstOrNull { it.auto }?.let { "默认服务器 · " + it.name }
-                        ?: "请在服务器配置中指定默认服务器",
+                    vm.catalog!!.servers.firstOrNull { it.auto }?.let { "默认 · " + it.name },
                 ) {
                     vm.updateOptions(opts.copy(auto = it))
                 }
@@ -105,13 +102,10 @@ fun Settings(vm: DeckVm) {
                         }
                     }
                 }
-                Hint("锁屏立即断开。前台无操作 15 分钟也会锁定。锁定会关闭所有 SSH 通道、清除内存终端记录。可通过 tmux 保持远程任务。")
-                Hint("加密存储使用 Android Keystore。未启用云备份，应用不上传凭据或终端记录。请使用可信输入法与文件提供程序。")
                 HorizontalDivider(color = DeckColors.hair)
                 TextButton(onClick = { wipe = true }) { Text("清除本机全部数据", color = DeckColors.danger) }
             }
             LicenseSection()
-            Hint("VPS Deck   ·   本机运行   ·   无广告与统计 SDK")
             Spacer(Modifier.height(12.dp))
         }
     }

@@ -31,7 +31,6 @@ fun TerminalScreen(vm: DeckVm, keyboardOpen: Boolean) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Mark(Glyph.Terminal, DeckColors.accent, 38)
                 Text("尚无会话", fontSize = 23.sp)
-                Hint("从服务器列表建立 SSH 连接。终端支持多标签，锁定时所有连接都会关闭。")
                 Primary("前往服务器") { vm.page = Page.SERVERS }
             }
         }
@@ -120,7 +119,7 @@ fun TerminalScreen(vm: DeckVm, keyboardOpen: Boolean) {
         if (s != null) key(selected.id) { SessionPane(vm, selected, s, keyboardOpen) }
     }
     close?.let { tab ->
-        Verify("关闭终端？", "主会话关闭时，依赖该连接的容器终端与文件通道也会关闭。", "断开", true, { close = null }) {
+        Verify("关闭终端？", "依赖该连接的终端与文件通道将一并关闭。", "断开", true, { close = null }) {
             vm.closeTab(tab)
             close = null
         }
@@ -367,7 +366,6 @@ private fun ColumnScope.SessionPane(vm: DeckVm, tab: Terminal, s: Server, keyboa
             ) {
                 Status(state)
                 Hint(listOfNotNull(route?.mode?.title, state.latency?.let { "$it ms" }).joinToString(" · "))
-                Hint("出口未验证", DeckColors.amber)
             }
         }
     }

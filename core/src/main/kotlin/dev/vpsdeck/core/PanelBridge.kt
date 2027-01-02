@@ -19,9 +19,9 @@ class PanelBridge(
     private val onError: (String) -> Unit = {},
 ) : Closeable {
     private val workers = ThreadPoolExecutor(
-        6, 6, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(16),
+        12, 16, 30, TimeUnit.SECONDS, LinkedBlockingQueue(256),
         ThreadFactory { Thread(it, "panel-http").apply { isDaemon = true } },
-    )
+    ).apply { allowCoreThreadTimeOut(true) }
     private val clients = mutableSetOf<Socket>()
     private val attempts = mutableSetOf<ProxyGate.Attempt>()
     private var listener: ServerSocket? = null
@@ -33,6 +33,13 @@ class PanelBridge(
     private val local get() = "http://127.0.0.1:$port"
     private val authority by lazy { server.panelAuthority() }
     private val origin by lazy { (if (server.panelHttps) "https://" else "http://") + authority }
+    private val csp get() =
+        "Content-Security-Policy: default-src 'none'; base-uri 'self'; form-action 'self'; " +
+            "frame-ancestors 'none'; object-src 'none'; frame-src 'none'; " +
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; " +
+            "style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; " +
+            "font-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:$port data: blob:; " +
+            "worker-src 'self' blob:\r\n"
 
     @Synchronized
     fun start(): String {
@@ -45,7 +52,7 @@ class PanelBridge(
             onError(ConnectionFailure.Network().message.orEmpty())
         }
         try {
-            val socket = ServerSocket(0, 16, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+            val socket = ServerSocket(0, 64, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
             listener = socket
             Thread({ accept(socket) }, "panel-loopback").apply { isDaemon = true }.start()
             return "$local/_deck/$token/enter"
@@ -115,8 +122,9 @@ class PanelBridge(
             val parts = input.line().split(' ')
             val headers = input.headers()
             val path = parts.getOrNull(1).orEmpty()
+            val origins = headers.values("Origin")
             if (headers.values("Host") != listOf("127.0.0.1:$port") ||
-                headers.values("Origin").any { it != local } ||
+                origins.size > 1 || origins.any { it != local && it != "null" } ||
                 !path.startsWith('/') || path.startsWith("//") || '\\' in path ||
                 path.any { it.code !in 33..126 } || '#' in path
             ) return output.deny()
@@ -127,7 +135,7 @@ class PanelBridge(
                 val location = URI(server.normalizedPanelPath()).toASCIIString()
                 output.send("HTTP/1.1 302 Found\r\n" +
                     "Set-Cookie: $COOKIE=$token; Path=/; HttpOnly; SameSite=Lax\r\n" +
-                    "Location: $location\r\nReferrer-Policy: no-referrer\r\n" +
+                    "Location: $location\r\nReferrer-Policy: no-referrer\r\n" + csp +
                     "Cache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 return
             }
@@ -196,7 +204,7 @@ class PanelBridge(
             val switched = code == 101
             require(!switched || (upgrade && response.websocket()))
             val framing = if (switched || code == 204) Framing() else response.framing()
-            val head = responseHead(status, response, framing, switched)
+            val head = responseHead(status, response, framing, switched, path)
             ticket.check()
             committed = true
             output.write(head)
@@ -228,48 +236,50 @@ class PanelBridge(
     }
 
     private fun responseHead(
-        status: String, headers: Headers, body: Framing, switched: Boolean,
+        status: String, headers: Headers, body: Framing, switched: Boolean, path: String,
     ): ByteArray {
         val out = ByteArrayOutputStream()
         out.send("$status\r\n")
         val hop = headers.hopHeaders()
         for ((key, value) in headers) {
             when (key.lowercase()) {
-                in hop -> continue
-                "location" -> out.send("Location: ${location(value)}\r\n")
+                in hop, in BLOCKED_RESPONSE_HEADERS -> continue
+                "location" -> out.send("Location: ${location(value, path)}\r\n")
                 "set-cookie" -> rewriteCookie(value)?.let { out.send("Set-Cookie: $it\r\n") }
-                // Allow the SPA's entity and protocol headers. Drop HSTS, Alt-Svc, Link,
-                // Refresh, reporting endpoints, cross-origin permissions and speculative loads.
-                "content-type", "content-encoding", "content-range", "content-disposition",
-                "content-language", "accept-ranges", "etag", "last-modified", "vary",
-                "allow", "retry-after", "date", "sec-websocket-accept", "sec-websocket-extensions",
-                "sec-websocket-protocol", "content-security-policy" -> out.send("$key: $value\r\n")
+                else -> out.send("$key: $value\r\n")
             }
         }
         if (!switched) {
             out.send("Cache-Control: no-store\r\nX-DNS-Prefetch-Control: off\r\n" +
-                "Referrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\n" +
-                "Content-Security-Policy: default-src 'none'; base-uri 'self'; form-action 'self'; " +
-                "frame-ancestors 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
-                "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:$port; " +
-                "worker-src 'none'; object-src 'none'; frame-src 'none'\r\n")
+                "Referrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\n" + csp)
         }
         out.finishHeaders(body, switched)
         return out.toByteArray()
     }
 
     // WebView interception only sees the first URL of a redirect chain.
-    private fun location(value: String): String {
+    private fun location(value: String, path: String): String {
         require('\\' !in value && !value.startsWith("///"))
         val uri = URI(value)
-        if (!uri.isAbsolute && uri.rawAuthority == null) return value
-        val resolved = URI(origin).resolve(uri)
+        // URI.resolve drops the last path segment for query-only references.
+        if (value.startsWith('?')) return local + path.substringBefore('?') + value
+        if (value.startsWith('#') || value.isEmpty()) return local + path + value
+        val resolved = URI(origin + path).resolve(uri)
         val defaultPort = if (server.panelHttps) 443 else 80
         require(resolved.scheme.equals(URI(origin).scheme, true) &&
             resolved.host.equals(URI(origin).host, true) && resolved.rawUserInfo == null &&
             (if (resolved.port < 0) defaultPort else resolved.port) == server.panelPort)
         return local + resolved.rawPath.ifEmpty { "/" } +
             (resolved.rawQuery?.let { "?$it" } ?: "") + (resolved.rawFragment?.let { "#$it" } ?: "")
+    }
+
+    private fun OutputStream.deny() = error("403 Forbidden", "")
+
+    private fun OutputStream.error(status: String, message: String) {
+        val data = message.toByteArray()
+        send("HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\n" + csp +
+            "Cache-Control: no-store\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n")
+        write(data)
     }
 
     private fun relay(
@@ -300,6 +310,15 @@ private val FIELD = Regex("[!#$%&'*+.^_\\x60|~0-9A-Za-z-]+")
 private val HOP = setOf(
     "connection", "keep-alive", "transfer-encoding", "content-length", "upgrade",
     "trailer", "te", "proxy-authorization", "proxy-authenticate", "proxy-connection",
+)
+// Keep origin-wide settings, speculative requests and bridge-owned policies off loopback.
+private val BLOCKED_RESPONSE_HEADERS = setOf(
+    "strict-transport-security", "alt-svc", "link", "refresh", "speculation-rules",
+    "content-security-policy", "content-security-policy-report-only", "report-to", "nel",
+    "reporting-endpoints", "clear-site-data", "x-frame-options", "permissions-policy",
+    "cache-control", "x-dns-prefetch-control", "referrer-policy", "x-content-type-options",
+    "access-control-allow-origin", "access-control-allow-credentials", "service-worker-allowed",
+    "cross-origin-opener-policy", "cross-origin-embedder-policy", "cross-origin-resource-policy",
 )
 private typealias Headers = List<Pair<String, String>>
 private data class Framing(val length: Long? = null, val chunked: Boolean = false)
@@ -378,15 +397,6 @@ private fun OutputStream.finishHeaders(body: Framing, upgrade: Boolean) {
     if (body.chunked) send("Transfer-Encoding: chunked\r\n")
     if (upgrade) send("Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
     else send("Connection: close\r\n\r\n")
-}
-
-private fun OutputStream.deny() = error("403 Forbidden", "")
-
-private fun OutputStream.error(status: String, message: String) {
-    val data = message.toByteArray()
-    send("HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\n" +
-        "Cache-Control: no-store\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n")
-    write(data)
 }
 
 private fun InputStream.transferBody(out: OutputStream, body: Framing, limit: Long?) {

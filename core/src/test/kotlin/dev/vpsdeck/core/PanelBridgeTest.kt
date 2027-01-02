@@ -34,9 +34,9 @@ class PanelBridgeTest {
     private inner class Lab(
         mode: Mode, tls: SSLContext? = null, hostName: String = "panel.invalid",
     ) : Closeable {
-        private val proxy = ServerSocket(0, 8, loop)
+        private val proxy = ServerSocket(0, 32, loop)
         private val origin = tls?.serverSocketFactory?.createServerSocket(0, 8, loop)
-            ?: ServerSocket(0, 8, loop)
+            ?: ServerSocket(0, 32, loop)
         val route = Route(mode = mode, port = proxy.localPort)
         val server = Server(
             host = "ssh.invalid", panelHost = hostName, panelEnabled = true,
@@ -45,6 +45,8 @@ class PanelBridgeTest {
         val targets = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<String>()
         val errors = LinkedBlockingQueue<Throwable>()
+        val assetsStarted = CountDownLatch(12)
+        val releaseAssets = CountDownLatch(1)
         private fun listen(socket: ServerSocket, action: (Socket) -> Unit) {
             thread(isDaemon = true) {
                 while (!socket.isClosed) {
@@ -65,6 +67,11 @@ class PanelBridgeTest {
             }
         }
         init {
+            if (origin is SSLServerSocket) {
+                origin.sslParameters = origin.sslParameters.apply {
+                    applicationProtocols = arrayOf("h2", "http/1.1")
+                }
+            }
             listen(proxy) { client ->
                 val data = DataInputStream(client.getInputStream())
                 val target = if (mode == Mode.CONNECT) {
@@ -94,6 +101,7 @@ class PanelBridgeTest {
             listen(origin) { peer ->
                 val input = peer.getInputStream()
                 val head = input.head()
+                if (peer is SSLSocket) assertEquals("http/1.1", peer.applicationProtocol)
                 val path = head.split(' ')[1]
                 val body = when {
                     "Transfer-Encoding: chunked" in head -> input.head()
@@ -103,7 +111,26 @@ class PanelBridgeTest {
                     else -> ""
                 }
                 requests += head + body
+                if (path.startsWith("/assets/")) {
+                    assetsStarted.countDown()
+                    check(releaseAssets.await(10, TimeUnit.SECONDS))
+                }
                 when (path) {
+                    "/spa" -> peer.send("HTTP/1.1 200 OK\r\n" +
+                        "X-CSRF-Token: test-token\r\nConnection: X-Hop\r\nX-Hop: discard\r\n" +
+                        "Content-Security-Policy: script-src 'none'\r\n" +
+                        "content-security-policy: default-src *\r\n" +
+                        "Content-Security-Policy-Report-Only: discard\r\n" +
+                        "Report-To: discard\r\nNEL: discard\r\nReporting-Endpoints: discard\r\n" +
+                        "Clear-Site-Data: discard\r\nPermissions-Policy: discard\r\n" +
+                        "X-Frame-Options: discard\r\nLink: discard\r\nRefresh: discard\r\n" +
+                        "Cache-Control: discard\r\nContent-Length: 2\r\n\r\nok")
+                    "/missing" -> peer.send("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                    "/app/auth/start" -> peer.send("HTTP/1.1 302 Found\r\nLocation: ../home?a=%2F#top\r\n\r\n")
+                    "/app/home?a=1" -> peer.send("HTTP/1.1 302 Found\r\nLocation: ?b=2#tab\r\n\r\n")
+                    "/app/home?b=2" -> peer.send("HTTP/1.1 302 Found\r\nLocation: #tab\r\n\r\n")
+                    "/same" -> peer.send("HTTP/1.1 302 Found\r\nLocation: //PANEL.invalid:2095/?a#b\r\n\r\n")
+                    "/wrong-port" -> peer.send("HTTP/1.1 302 Found\r\nLocation: //panel.invalid:443/\r\n\r\n")
                     "/login" -> peer.send("HTTP/1.1 302 Found\r\n" +
                         "Location: http://panel.invalid:2095/app/?a=1\r\n" +
                         "Set-Cookie: uid=123; Domain=panel.invalid; Secure; HttpOnly; SameSite=None\r\n" +
@@ -205,6 +232,81 @@ class PanelBridgeTest {
     }
 
     @Test
+    fun spaHeadersAndEmptyErrorArePreserved() {
+        Lab(Mode.SOCKS5).use { lab ->
+            PanelBridge(gate, lab.server, lab.route).use { bridge ->
+                val cookie = bridge.enter()
+                val response = bridge.request("/spa", cookie, extra = "Origin: null\r\n")
+                assertTrue(response.startsWith("HTTP/1.1 200"))
+                assertTrue(lab.requests.single().contains("Origin: http://panel.invalid:2095\r\n"))
+                assertTrue(response.contains("X-CSRF-Token: test-token\r\n"))
+                assertFalse(response.contains("discard"))
+                val csp = response.lines().single { it.startsWith("Content-Security-Policy:", true) }
+                assertTrue(csp.contains("default-src 'none'"))
+                assertTrue(csp.contains("script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:"))
+                assertTrue(csp.contains("style-src 'self' 'unsafe-inline' blob:"))
+                assertTrue(csp.contains("img-src 'self' data: blob:"))
+                assertTrue(csp.contains("font-src 'self' data: blob:"))
+                assertTrue(csp.contains("connect-src 'self' ws://127.0.0.1:${bridge.port} data: blob:;"))
+                assertTrue(csp.contains("worker-src 'self' blob:"))
+                assertFalse(csp.contains("*"))
+                val missing = bridge.request("/missing", cookie)
+                assertTrue(missing.startsWith("HTTP/1.1 404 Not Found\r\n"))
+                assertTrue(missing.contains("Content-Length: 0\r\n"))
+                assertTrue(missing.endsWith("\r\n\r\n"))
+            }
+        }
+    }
+
+    @Test
+    fun redirectsStayOnBridgeAndPreservePathQueryAndFragment() {
+        Lab(Mode.CONNECT).use { lab ->
+            PanelBridge(gate, lab.server, lab.route).use { bridge ->
+                val cookie = bridge.enter()
+                for ((path, expected) in mapOf(
+                    "/app/auth/start" to "/app/home?a=%2F#top",
+                    "/app/home?a=1" to "/app/home?b=2#tab",
+                    "/app/home?b=2" to "/app/home?b=2#tab",
+                    "/same" to "/?a#b",
+                )) {
+                    val response = bridge.request(path, cookie)
+                    assertTrue(response.contains("Location: http://127.0.0.1:${bridge.port}$expected\r\n"))
+                }
+                assertTrue(bridge.request("/wrong-port", cookie).startsWith("HTTP/1.1 502"))
+            }
+        }
+    }
+
+    @Test
+    fun burstOfAssetsQueuesWhileWorkersAreBusy() {
+        Lab(Mode.SOCKS5).use { lab ->
+            PanelBridge(gate, lab.server, lab.route).use { bridge ->
+                val cookie = bridge.enter()
+                val clients = mutableListOf<Socket>()
+                try {
+                    repeat(36) { index ->
+                        val client = Socket(loop, bridge.port)
+                        clients += client
+                        client.soTimeout = 5000
+                        client.send("GET /assets/$index.js HTTP/1.1\r\nHost: 127.0.0.1:${bridge.port}\r\n" +
+                            "Cookie: $cookie\r\n\r\n")
+                    }
+                    assertTrue(lab.assetsStarted.await(5, TimeUnit.SECONDS))
+                    lab.releaseAssets.countDown()
+                    for (client in clients) {
+                        assertTrue(String(client.getInputStream().readBytes()).endsWith("\r\n\r\nok"))
+                    }
+                    assertEquals(clients.size, lab.requests.distinct().size)
+                } finally {
+                    lab.releaseAssets.countDown()
+                    clients.forEach { it.close() }
+                }
+            }
+        }
+        assertEquals(0, gate.count())
+    }
+
+    @Test
     fun upgradeRevokedAndListenerCannotReopen() {
         Lab(Mode.SOCKS5).use { lab ->
             PanelBridge(gate, lab.server, lab.route).use { bridge ->
@@ -215,7 +317,9 @@ class PanelBridgeTest {
                     client.send("GET /ws HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nCookie: $cookie\r\n" +
                         "Connection: Upgrade\r\nUpgrade: websocket\r\n\r\nping")
                     val input = client.getInputStream()
-                    assertTrue(input.head().startsWith("HTTP/1.1 101"))
+                    val head = input.head()
+                    assertTrue(head.startsWith("HTTP/1.1 101"))
+                    assertFalse(head.contains("Content-Security-Policy", true))
                     assertEquals("ping", String(input.readNBytes(4)))
                     assertEquals(1, gate.count())
                     gate.invalidate()

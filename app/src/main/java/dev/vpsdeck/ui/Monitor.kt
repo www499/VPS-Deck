@@ -93,7 +93,6 @@ fun ConnectedPane(
             ) {
                 IconBadge(Glyph.Shield, DeckColors.secondary)
                 Text("需要已连接的 SSH 会话", fontSize = 19.sp)
-                Hint("所有操作均复用已验证的会话。请先连接服务器，或在右上角切换到已连接的终端。")
                 Primary(if (current == null) "前往服务器" else "查看当前终端") {
                     vm.page = if (current == null) Page.SERVERS else Page.TERMINAL
                 }
@@ -189,7 +188,7 @@ fun MonitorScreen(vm: DeckVm) {
                             peak,
                             84,
                         )
-                        Hint("网络总速率 · 不含回环 · " + history.size + " 个采样点")
+                        Hint("网络速率")
                     }
                 }
                 item {
@@ -212,7 +211,6 @@ fun MonitorScreen(vm: DeckVm) {
                         Info("登录用户", m.users.ifEmpty { "无 who 记录" })
                     }
                 }
-                item { Hint("CPU 与网络速率需两次有效采样。离开此页会降低频率，锁定后停止采样。") }
             }
         }
     }

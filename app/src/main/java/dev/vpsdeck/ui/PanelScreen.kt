@@ -28,6 +28,15 @@ fun PanelScreen(vm: DeckVm) {
     var menu by remember { mutableStateOf(false) }
     var progress by remember(entry) { mutableIntStateOf(0) }
     var web by remember(entry) { mutableStateOf<PanelView?>(null) }
+    var httpStatus by remember(entry) { mutableStateOf<Int?>(null) }
+    val edit = {
+        vm.closePanel()
+        vm.editor = server
+    }
+    val reconnect = {
+        httpStatus = null
+        vm.openPanel(server)
+    }
     BackHandler {
         val view = web
         if (view != null && view.canGoBack()) view.goBack() else vm.closePanel()
@@ -57,7 +66,10 @@ fun PanelScreen(vm: DeckVm) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
-            Action(Glyph.Refresh, "刷新面板") { web?.reload() ?: vm.openPanel(server) }
+            Action(Glyph.Refresh, "刷新面板") {
+                httpStatus = null
+                web?.reload() ?: reconnect()
+            }
             Box {
                 Action(Glyph.More, "面板操作") { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -79,21 +91,36 @@ fun PanelScreen(vm: DeckVm) {
                         text = { Text("清除面板会话") },
                         onClick = {
                             menu = false
-                            vm.openPanel(server)
+                            reconnect()
                         },
                     )
                     DropdownMenuItem(
                         text = { Text("编辑面板配置") },
                         onClick = {
                             menu = false
-                            vm.closePanel()
-                            vm.editor = server
+                            edit()
                         },
                     )
                 }
             }
         }
         HorizontalDivider(color = DeckColors.hair)
+        if (error == null) httpStatus?.let { status ->
+            Row(
+                Modifier.fillMaxWidth().background(DeckColors.amber.copy(alpha = 0.10f))
+                    .padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                    Text("HTTP $status", color = DeckColors.label(DeckColors.amber),
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Hint(if (status >= 500) "请检查面板服务" else "请核对面板路径或主机")
+                }
+                TextButton(onClick = edit) { Text("编辑配置") }
+                TextButton(onClick = reconnect) { Text("重新连接") }
+                Action(Glyph.Close, "关闭提示") { httpStatus = null }
+            }
+        }
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             if (error != null) {
                 Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -101,8 +128,8 @@ fun PanelScreen(vm: DeckVm) {
                         IconBadge(Glyph.Shield, DeckColors.amber)
                         Text("面板连接已阻止", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                         Hint(error, DeckColors.danger)
-                        Hint("请检查面板地址与所选代理。连接失败时不会回退直连。")
-                        Primary("重新连接", Modifier.fillMaxWidth()) { vm.openPanel(server) }
+                        Primary("重新连接", Modifier.fillMaxWidth(), run = reconnect)
+                        TextButton(onClick = edit, modifier = Modifier.fillMaxWidth()) { Text("编辑配置") }
                     }
                 }
             } else if (entry != null) {
@@ -118,6 +145,8 @@ fun PanelScreen(vm: DeckVm) {
                                     blocked = { vm.notice("已阻止面板访问外部地址") },
                                     failed = { vm.panelFailed(entry) },
                                     progress = { progress = it },
+                                    httpError = { status -> httpStatus = status.takeUnless { it == 401 } },
+                                    pageStarted = { httpStatus = null },
                                 )
                                 if (vm.attachPanel(entry, view::release)) {
                                     web = view
@@ -135,33 +164,19 @@ fun PanelScreen(vm: DeckVm) {
                 }
             }
             if (error == null && progress < 100) {
-                if (progress == 0) {
+                if (progress == 0 && httpStatus == null) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         IconBadge(Glyph.Layers, DeckColors.secondary)
                         Text("正在加载 S-UI 面板", color = DeckColors.ink, fontWeight = FontWeight.SemiBold)
-                        Hint("正在通过所选代理建立连接")
                     }
                 }
                 val bar = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(3.dp)
                 if (progress == 0) LinearProgressIndicator(bar, color = DeckColors.accent)
                 else LinearProgressIndicator({ progress / 100f }, bar, color = DeckColors.accent)
             }
-        }
-        HorizontalDivider(color = DeckColors.hair)
-        Row(
-            Modifier.fillMaxWidth().background(DeckColors.surfaceElevated)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Mark(Glyph.Route, DeckColors.secondary, 15)
-            Text(
-                "代理转发 · $label · 仅允许当前面板流量", color = DeckColors.mutedText,
-                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
         }
     }
     vm.panelTrust?.let { (s, issue) ->

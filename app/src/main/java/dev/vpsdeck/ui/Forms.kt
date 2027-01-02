@@ -79,18 +79,12 @@ fun RouteForm(vm: DeckVm, original: Route) {
                     port = it.filter(Char::isDigit).take(5)
                 }
             }
-            Hint("复用手机代理时填写 127.0.0.1 或 ::1，并使用客户端实际开放的端口。域名由代理端解析。")
         }
         Section("代理认证 · 可选")
         Panel {
             Field("用户名", r.user) { r = r.copy(user = it) }
             Field("密码", r.password, secret = true) { r = r.copy(password = it) }
-            Hint("SOCKS5 与 HTTP CONNECT 的代理认证本身不加密。建议只使用本机或可信隔离网络的代理。", DeckColors.amber)
         }
-        ExitNotice()
-        HorizontalDivider(color = DeckColors.hair)
-        Text("系统 VPN · 已禁用", color = DeckColors.mutedText)
-        Hint(Route.VPN_REASON)
     }
     if (confirm)
         Verify("更新代理？", "将断开所有使用此代理的连接。重新连接时使用新配置。", "更新", dismiss = { confirm = false }) {
@@ -204,7 +198,6 @@ fun ServerForm(vm: DeckVm, original: Server) {
                     }
                 }
             }
-            Hint("代理不可用时禁止连接，不会回退直连。可在设置中管理代理。")
         }
         Section("身份验证")
         Panel {
@@ -223,17 +216,15 @@ fun ServerForm(vm: DeckVm, original: Server) {
                     Spacer(Modifier.width(8.dp))
                     Text(if (s.secret.isBlank()) "选择私钥文件" else "已导入 · 更换私钥")
                 }
-                Hint("支持 OpenSSH Ed25519、RSA 和常见 PEM。选择私钥本身，不要选择 .pub 文件。")
                 Field("私钥口令 · 可选", s.passphrase, secret = true) { s = s.copy(passphrase = it) }
             }
             Field("主机公钥指纹 · 可选", s.fingerprint, placeholder = "SHA256:…") {
                 s = s.copy(fingerprint = it)
             }
-            Hint("可预填独立核对的指纹。留空时会在首次连接前询问。更换指纹须先通过服务商控制台核实。")
         }
         Section("S-UI 面板")
         Panel {
-            Toggle("启用 S-UI 面板", s.panelEnabled, "所有面板流量经所选代理转发，禁止直连") {
+            Toggle("启用 S-UI 面板", s.panelEnabled) {
                 s = s.copy(panelEnabled = it)
             }
             if (s.panelEnabled) {
@@ -257,7 +248,6 @@ fun ServerForm(vm: DeckVm, original: Server) {
                     Field("TLS 证书指纹 · 可选", s.panelCertPin, placeholder = "SHA256:…") {
                         s = s.copy(panelCertPin = it)
                     }
-                    Hint("留空时校验系统信任链和主机名。使用自签名证书时，请通过独立渠道核对 SHA256 指纹。")
                 }
             }
         }
@@ -267,9 +257,9 @@ fun ServerForm(vm: DeckVm, original: Server) {
             Field("备注", s.notes, lines = 2) { s = s.copy(notes = it) }
             Field("启动目录", s.directory, placeholder = "默认使用远程用户主目录") { s = s.copy(directory = it) }
             Toggle("收藏", s.favorite) { s = s.copy(favorite = it) }
-            Toggle("设为默认并自动连接", s.auto, "解锁后启动，会替换原默认服务器。可在设置中暂停。") { s = s.copy(auto = it) }
-            Toggle("中断后自动重连", s.reconnect, "重新校验代理与主机指纹，最多连续重试 6 次。") { s = s.copy(reconnect = it) }
-            Toggle("使用 tmux 恢复会话", s.tmux, "需要服务器已安装 tmux。创建或附着到 vpsdeck 会话。") { s = s.copy(tmux = it) }
+            Toggle("设为默认并自动连接", s.auto) { s = s.copy(auto = it) }
+            Toggle("中断后自动重连", s.reconnect) { s = s.copy(reconnect = it) }
+            Toggle("使用 tmux 恢复会话", s.tmux) { s = s.copy(tmux = it) }
         }
     }
     if (confirm)

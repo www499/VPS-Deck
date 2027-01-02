@@ -4,17 +4,23 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
 import android.os.Looper
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.WindowCompat
+import androidx.core.view.descendants
 import androidx.lifecycle.ViewModelProvider
 import dev.vpsdeck.core.*
 import dev.vpsdeck.store.Catalog
 import dev.vpsdeck.store.EncryptedCatalog
 import dev.vpsdeck.store.VaultDao
 import dev.vpsdeck.store.VaultSession
+import dev.vpsdeck.terminal.PanelView
 import dev.vpsdeck.ui.DeckThemeId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -172,37 +178,65 @@ class DeckUiTest {
         awaitSaved(DeckThemeId.TOKYO_NIGHT)
     }
 
+    private fun panelRequest(address: String, mainFrame: Boolean = true) = object : WebResourceRequest {
+        override fun getUrl() = android.net.Uri.parse(address)
+        override fun isForMainFrame() = mainFrame
+        override fun isRedirect() = false
+        override fun hasGesture() = false
+        override fun getMethod() = "GET"
+        override fun getRequestHeaders() = emptyMap<String, String>()
+    }
+
+    private fun response(status: Int) =
+        WebResourceResponse("text/html", "UTF-8", status, "Fixture", emptyMap(), null)
+
     @Test
     @Config(shadows = [WorkerControllerShadow::class])
     fun panelIsolation() {
         compose.runOnIdle {
-            val view = dev.vpsdeck.terminal.PanelView(compose.activity, 12345, {}, {}, {})
+            val errors = mutableListOf<Int>()
+            CookieManager.getInstance().setAcceptCookie(false)
+            val view = PanelView(compose.activity, 12345, {}, {}, {}, httpError = { errors += it })
+            assertTrue(CookieManager.getInstance().acceptCookie())
+            assertFalse(CookieManager.getInstance().acceptThirdPartyCookies(view))
             assertFalse(view.settings.allowFileAccess)
             assertFalse(view.settings.allowContentAccess)
             assertTrue(android.webkit.ServiceWorkerController.getInstance().serviceWorkerWebSettings.blockNetworkLoads)
             val client = view.webViewClient
-            fun request(address: String) = object : android.webkit.WebResourceRequest {
-                override fun getUrl() = android.net.Uri.parse(address)
-                override fun isForMainFrame() = true
-                override fun isRedirect() = false
-                override fun hasGesture() = false
-                override fun getMethod() = "GET"
-                override fun getRequestHeaders() = emptyMap<String, String>()
-            }
+            val base = "http://127.0.0.1:12345/"
             for (address in listOf(
                 "http://127.0.0.1:12346/", "http://localhost:12345/", "https://127.0.0.1:12345/",
                 "http://user@127.0.0.1:12345/", "file:///tmp/test", "https://example.invalid/",
+                "blob:http://127.0.0.1:12346/id", "blob:http://127.0.0.1:123450/id",
+                "blob:https://example.invalid/id", "blob:null/id",
             )) {
-                val external = request(address)
+                val external = panelRequest(address)
                 assertTrue(client.shouldOverrideUrlLoading(view, external))
                 assertEquals(403, client.shouldInterceptRequest(view, external)?.statusCode)
+                assertEquals(403, client.shouldInterceptRequest(view, panelRequest(address, false))?.statusCode)
+                client.onReceivedHttpError(view, external, response(403))
             }
-            val local = request("http://127.0.0.1:12345/app/")
+            val resources = listOf("data:font/woff2;base64,AA==", "blob:${base}id")
+            for (address in resources) {
+                assertNull(client.shouldInterceptRequest(view, panelRequest(address, false)))
+                assertEquals(403, client.shouldInterceptRequest(view, panelRequest(address))?.statusCode)
+                assertTrue(client.shouldOverrideUrlLoading(view, panelRequest(address)))
+            }
+            val local = panelRequest("${base}app/")
             assertFalse(client.shouldOverrideUrlLoading(view, local))
             assertNull(client.shouldInterceptRequest(view, local))
+            client.onReceivedHttpError(view, panelRequest("${base}app.js", false), response(404))
+            client.onReceivedHttpError(view, local, response(200))
+            client.onReceivedHttpError(view, local, response(401))
+            client.onReceivedHttpError(view, local, response(404))
+            assertEquals(listOf(401, 404), errors)
             view.enter(local.url.toString())
             view.release()
             assertNotNull(client.shouldInterceptRequest(view, local))
+            for (address in resources)
+                assertEquals(403, client.shouldInterceptRequest(view, panelRequest(address, false))?.statusCode)
+            client.onReceivedHttpError(view, local, response(500))
+            assertEquals(listOf(401, 404), errors)
         }
     }
 
@@ -280,14 +314,43 @@ class DeckUiTest {
         }
         compose.onNodeWithContentDescription("刷新面板").assertIsDisplayed()
         compose.onNodeWithText("https://server.invalid:2095/app/").assertIsDisplayed()
-        compose.onNodeWithText("代理转发 · SOCKS5 · 本地代理 · 仅允许当前面板流量").assertIsDisplayed()
+        compose.onNodeWithText("SOCKS5 · 本地代理").assertIsDisplayed()
         capture("panel")
         val original = requireNotNull(vm.panelEntry) { vm.panelError.orEmpty() }
+        fun httpError(code: Int) = compose.runOnIdle {
+            val view = (compose.activity.window.decorView as ViewGroup)
+                .descendants.filterIsInstance<PanelView>().single()
+            val request = panelRequest(original.substringBefore("/_deck/") + "/app/")
+            view.webViewClient.onReceivedHttpError(view, request, response(code))
+            view.webChromeClient?.onProgressChanged(view, 100)
+        }
+        httpError(401)
+        compose.onNodeWithText("HTTP 401").assertDoesNotExist()
+        httpError(404)
+        compose.onNodeWithText("HTTP 404").assertIsDisplayed()
+        compose.onNodeWithText("请核对面板路径或主机").assertIsDisplayed()
+        compose.onNodeWithText("编辑配置").assertIsDisplayed()
+        compose.onNodeWithText("重新连接").assertIsDisplayed()
+        capture("panel-http-error")
+        compose.onNodeWithContentDescription("刷新面板").performClick()
+        compose.onNodeWithText("HTTP 404").assertDoesNotExist()
+        httpError(503)
+        compose.onNodeWithText("HTTP 503").assertIsDisplayed()
+        compose.onNodeWithContentDescription("关闭提示").performClick()
+        compose.onNodeWithText("HTTP 503").assertDoesNotExist()
+        httpError(502)
+        compose.onNodeWithText("重新连接").performClick()
+        compose.waitUntil(5000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            vm.panelEntry != null && vm.panelEntry != original
+        }
+        compose.onNodeWithText("HTTP 502").assertDoesNotExist()
+        val reconnected = vm.panelEntry
         compose.onNodeWithContentDescription("面板操作").performClick()
         compose.onNodeWithText("清除面板会话").performClick()
         compose.waitUntil(5000) {
             shadowOf(Looper.getMainLooper()).idle()
-            vm.panelEntry != null && vm.panelEntry != original
+            vm.panelEntry != null && vm.panelEntry != reconnected
         }
         compose.runOnIdle { vm.getApplication<DeckApp>().gate.invalidate() }
         compose.waitUntil(5000) {
@@ -297,7 +360,9 @@ class DeckUiTest {
         capture("panel-error")
         compose.onNodeWithText("面板连接已阻止").assertIsDisplayed()
         compose.runOnIdle { assertNull(vm.panelEntry) }
-        compose.onNodeWithContentDescription("关闭面板").performClick()
+        compose.onNodeWithText("编辑配置").performClick()
+        compose.onNodeWithText("显示名称").assertExists()
+        compose.onNodeWithContentDescription("返回").performClick()
         compose.onNodeWithText("S-UI").performClick()
         compose.runOnIdle {
             vm.lock()

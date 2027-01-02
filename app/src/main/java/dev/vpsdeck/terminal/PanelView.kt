@@ -2,6 +2,7 @@ package dev.vpsdeck.terminal
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.view.ViewGroup
@@ -16,6 +17,8 @@ class PanelView(
     private val blocked: () -> Unit,
     private val failed: () -> Unit,
     private val progress: (Int) -> Unit,
+    private val httpError: (Int) -> Unit,
+    private val pageStarted: () -> Unit = {},
 ) : WebView(context) {
     @Volatile private var released = false
     private var rendererGone = false
@@ -47,6 +50,7 @@ class PanelView(
             allowContentAccess = false
             allowFileAccess = false
         }
+        CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         setDownloadListener { _, _, _, _, _ -> blocked() }
         webChromeClient = object : WebChromeClient() {
@@ -67,11 +71,29 @@ class PanelView(
                 view: WebView,
                 request: WebResourceRequest,
             ): WebResourceResponse? {
-                if (allowed(request.url)) return null
+                val uri = request.url
+                if (allowed(uri)) return null
+                if (!released && !request.isForMainFrame) {
+                    if (uri.scheme == "data") return null
+                    if (uri.scheme == "blob" &&
+                        uri.schemeSpecificPart.startsWith("http://127.0.0.1:$bridgePort/")
+                    ) return null
+                }
                 return WebResourceResponse(
                     "text/plain", "UTF-8", 403, "Forbidden", emptyMap(),
                     ByteArrayInputStream(ByteArray(0)),
                 )
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (allowed(url.toUri())) pageStarted()
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse,
+            ) {
+                if (request.isForMainFrame && allowed(request.url) && errorResponse.statusCode >= 400)
+                    httpError(errorResponse.statusCode)
             }
 
             override fun onReceivedError(
